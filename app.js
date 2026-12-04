@@ -98,6 +98,9 @@
     switchcam: '<path d="M20 7h-3.2l-1.6-2.4a1.4 1.4 0 0 0-1.2-.6h-4a1.4 1.4 0 0 0-1.2.6L7.2 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M9 13.5a3 3 0 0 1 5.2-2M15 12.5a3 3 0 0 1-5.2 2M14.2 9.5v2h-2M9.8 16.5v-2h2"/>',
     volume: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
     mute: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/>',
+    timer: '<path d="M10 2h4M12 14l3-3"/><circle cx="12" cy="14" r="8"/>',
+    bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+    pause: '<path d="M8.5 5v14M15.5 5v14"/>',
     message: '<path d="M21 14.5a2 2 0 0 1-2 2H8l-4.5 4V5.5a2 2 0 0 1 2-2H19a2 2 0 0 1 2 2z"/>',
     alert: '<circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
   };
@@ -108,7 +111,7 @@
 
   // Bump this together with the ?v= numbers in index.html on every release.
   // The dashboard notices a new number on the website and reloads itself.
-  const APP_VERSION = '1.8.1';
+  const APP_VERSION = '1.9';
 
   const LANG = navigator.language || 'en-US';
   const LOCALE_12H = /[ap]\.?\s?m\.?/i.test(new Date(2020, 0, 1, 13).toLocaleTimeString(LANG));
@@ -1803,6 +1806,190 @@
     listen(); // voice first: start listening straight away (we're still inside the tap that opened this)
   }
 
+  /* ──────────────────────────── kitchen timers ──────────────────────────── */
+
+  // Each timer: { id, label, total (ms), end (time it rings; null while paused), left (ms left while paused), done }
+  let timers = load('hd.timers', []) || [];
+  let timersModal = null;
+  let alarmBeeper = null, alarmStopAt = 0, alarmId = null;
+  const saveTimers = () => save('hd.timers', timers);
+  const timeLeft = (t) => (t.done ? 0 : t.end ? Math.max(0, t.end - Date.now()) : t.left);
+  function fmtLeft(ms) {
+    const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h ? h + ':' + pad(m) + ':' + pad(sec) : m + ':' + pad(sec);
+  }
+  function fmtLength(ms) {
+    const s = Math.round(ms / 1000), m = Math.floor(s / 60), sec = s % 60;
+    if (!m) return sec + ' sec';
+    return m + ' min' + (sec ? ' ' + sec + ' sec' : '');
+  }
+
+  // Sound: iPadOS only allows it after a tap, so this runs inside the taps that start timers.
+  let audioCtx = null;
+  function unlockAudio() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = audioCtx || new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) { /* no sound available */ }
+    if (window.speechSynthesis) {
+      try { const hush = new SpeechSynthesisUtterance(' '); hush.volume = 0; speechSynthesis.speak(hush); } catch (e) { /* no speech */ }
+    }
+  }
+  function beep() {
+    if (!audioCtx) return;
+    try {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const t0 = audioCtx.currentTime;
+      for (let i = 0; i < 3; i++) {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain(), at = t0 + i * 0.26;
+        o.type = 'sine';
+        o.frequency.value = i === 2 ? 1175 : 880;
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(0.45, at + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + 0.2);
+        o.connect(g);
+        g.connect(audioCtx.destination);
+        o.start(at);
+        o.stop(at + 0.22);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function startTimer(ms, label) {
+    ms = Math.max(1000, Math.min(ms, 24 * 36e5));
+    const t = { id: 't' + Date.now() + Math.floor(Math.random() * 1000), label: label || fmtLength(ms) + ' timer', total: ms, end: Date.now() + ms, left: ms, done: false };
+    timers.push(t);
+    saveTimers();
+    renderTimers();
+    toast(t.label + ' started');
+  }
+  function removeTimer(id) {
+    timers = timers.filter((t) => t.id !== id);
+    saveTimers();
+    renderTimers();
+  }
+  function addMinute(id) {
+    timers.forEach((t) => {
+      if (t.id !== id) return;
+      if (t.done) { t.done = false; t.end = Date.now() + 60e3; t.total = 60e3; }
+      else if (t.end) { t.end += 60e3; t.total += 60e3; }
+      else { t.left += 60e3; t.total += 60e3; }
+    });
+    saveTimers();
+    renderTimers();
+  }
+  function togglePause(id) {
+    timers.forEach((t) => {
+      if (t.id !== id || t.done) return;
+      if (t.end) { t.left = Math.max(0, t.end - Date.now()); t.end = null; } else { t.end = Date.now() + t.left; }
+    });
+    saveTimers();
+    renderTimers();
+  }
+
+  // Runs every second from the clock tick.
+  function checkTimers() {
+    let changed = false;
+    timers.forEach((t) => { if (!t.done && t.end && t.end <= Date.now()) { t.done = true; changed = true; } });
+    if (changed) saveTimers();
+    if (timers.length || changed) renderTimers();
+    const ringing = timers.filter((t) => t.done)[0];
+    if (ringing && alarmId !== ringing.id) showAlarm(ringing);
+    else if (!ringing && alarmId) hideAlarm();
+    if (alarmBeeper && Date.now() > alarmStopAt) { clearInterval(alarmBeeper); alarmBeeper = null; } // quiet after 3 minutes
+  }
+
+  function showAlarm(t) {
+    alarmId = t.id;
+    const el = $('#alarm');
+    el.innerHTML = '<div class="alarm-box">' + icon('bell', 'alarm-ic') +
+      '<div class="alarm-title">' + esc(t.label) + '</div><div class="alarm-sub">Time’s up!</div>' +
+      '<div class="alarm-actions"><button class="btn" type="button" data-alarm="more">+1 minute</button>' +
+      '<button class="btn primary" type="button" data-alarm="stop">Stop</button></div></div>';
+    el.classList.add('on');
+    wokeUntil = Date.now() + 2 * 60e3; // lift the night clock
+    updateNight();
+    if (!alarmBeeper) { beep(); alarmBeeper = setInterval(beep, 1500); alarmStopAt = Date.now() + 3 * 60e3; }
+    if (window.speechSynthesis) {
+      try { const u = new SpeechSynthesisUtterance(t.label + ' is done.'); u.lang = LANG; speechSynthesis.speak(u); } catch (e) { /* no speech */ }
+    }
+  }
+  function hideAlarm() {
+    alarmId = null;
+    $('#alarm').classList.remove('on');
+    if (alarmBeeper) { clearInterval(alarmBeeper); alarmBeeper = null; }
+  }
+
+  // Running timers under the clock, and the list in the pop-up.
+  function renderTimers() {
+    const sorted = timers.slice().sort((a, b) => timeLeft(a) - timeLeft(b));
+    // Under the clock: just the soonest timer (and how many more), so the header doesn't grow.
+    setHTML($('#clockTimers'), sorted.slice(0, 1).map((t) =>
+      '<button type="button" class="ct' + (t.done ? ' done' : t.end ? '' : ' paused') + '" data-act="timers">' + icon('timer') +
+        '<span class="ct-name">' + esc(t.label) + '</span><b>' + (t.done ? 'Done' : fmtLeft(timeLeft(t))) + '</b></button>').join('') +
+      (sorted.length > 1 ? '<button type="button" class="ct more" data-act="timers" aria-label="' + (sorted.length - 1) + ' more timers">+' + (sorted.length - 1) + '</button>' : ''));
+    $('#timerBtn').classList.toggle('active', timers.length > 0);
+    if (!timersModal) return;
+    setHTML($('#tmList', timersModal), sorted.length
+      ? '<div class="chips-label">Running</div>' + sorted.map((t) => {
+          const left = timeLeft(t), pct = t.total ? Math.min(100, 100 * (1 - left / t.total)) : 100;
+          return '<div class="tm-row' + (t.done ? ' done' : t.end ? '' : ' paused') + '">' +
+            '<div class="tm-info"><span class="tm-name">' + esc(t.label) + '</span>' +
+              '<span class="tm-left">' + (t.done ? 'Done' : fmtLeft(left)) + (!t.done && !t.end ? ' <small>paused</small>' : '') + '</span>' +
+              '<span class="tm-bar"><i style="width:' + pct.toFixed(1) + '%"></i></span></div>' +
+            '<button class="mini-btn tm-more" type="button" data-tm="more" data-id="' + t.id + '">+1 min</button>' +
+            (t.done ? '' : '<button class="mini-btn" type="button" data-tm="pause" data-id="' + t.id + '" aria-label="' + (t.end ? 'Pause' : 'Resume') + '">' + icon(t.end ? 'pause' : 'play') + '</button>') +
+            '<button class="mini-btn" type="button" data-tm="cancel" data-id="' + t.id + '" aria-label="' + (t.done ? 'Stop' : 'Cancel') + '">' + icon('close') + '</button>' +
+          '</div>';
+        }).join('')
+      : '');
+  }
+
+  function openTimers() {
+    unlockAudio();
+    const m = openModal(
+      '<div class="modal-head"><h2>Timers</h2><button class="icon-btn" type="button" data-close aria-label="Close">' + icon('close') + '</button></div>' +
+      '<label class="field tm-name-field"><span>Name (optional)</span><input id="tmName" type="text" maxlength="40" placeholder="e.g. Pasta" autocomplete="off"></label>' +
+      '<div class="tm-presets">' + [5, 10, 15, 20].map((n) =>
+        '<button type="button" class="tm-preset" data-min="' + n + '"><b>' + n + '</b><span>min</span></button>').join('') + '</div>' +
+      '<form class="tm-custom" id="tmCustom"><span class="tm-custom-label">Custom</span>' +
+        '<label class="tm-num"><input id="tmMin" type="number" inputmode="numeric" min="0" max="999" placeholder="0" aria-label="Minutes"><span>min</span></label>' +
+        '<label class="tm-num"><input id="tmSec" type="number" inputmode="numeric" min="0" max="59" placeholder="0" aria-label="Seconds"><span>sec</span></label>' +
+        '<button type="submit" class="btn primary">Start</button></form>' +
+      '<div class="tm-list" id="tmList"></div>',
+      { cls: 'modal-timers', onClose: () => { timersModal = null; } });
+    timersModal = m;
+    const name = () => $('#tmName', m).value.trim();
+    m.addEventListener('click', (e) => {
+      const pre = e.target.closest('[data-min]');
+      if (pre) {
+        unlockAudio();
+        const n = +pre.getAttribute('data-min');
+        startTimer(n * 60e3, name() || n + '-minute timer');
+        closeModal();
+        return;
+      }
+      const b = e.target.closest('[data-tm]');
+      if (!b) return;
+      const id = b.getAttribute('data-id'), what = b.getAttribute('data-tm');
+      if (what === 'more') addMinute(id);
+      else if (what === 'pause') togglePause(id);
+      else if (what === 'cancel') removeTimer(id);
+    });
+    $('#tmCustom', m).addEventListener('submit', (e) => {
+      e.preventDefault();
+      unlockAudio();
+      const mins = Math.max(0, parseInt($('#tmMin', m).value, 10) || 0), secs = Math.max(0, parseInt($('#tmSec', m).value, 10) || 0);
+      const ms = (mins * 60 + secs) * 1000;
+      if (!ms) { toast('Enter minutes or seconds first'); $('#tmMin', m).focus(); return; }
+      startTimer(ms, name());
+      closeModal();
+    });
+    renderTimers();
+  }
+
   /* ──────────────────────────── modal ──────────────────────────── */
 
   let modalOnClose = null;
@@ -2223,12 +2410,13 @@
     renderAll();
     updateNight();
     // A fresh start once a day keeps a page that runs for weeks healthy.
-    if (now.getHours() === 3 && now.getMinutes() === 30 && Date.now() - bootAt > 36e5) location.reload();
+    if (now.getHours() === 3 && now.getMinutes() === 30 && Date.now() - bootAt > 36e5 && !timers.length) location.reload();
   }
 
   function tick() {
     const now = new Date();
     renderClock();
+    checkTimers();
     if (now.getMinutes() !== lastMinute) {
       lastMinute = now.getMinutes();
       onMinute(now);
@@ -2239,6 +2427,14 @@
     $('#aiBtn').addEventListener('click', openGemini);
     $('#calMonth').addEventListener('click', openMonthView);
     $('#settingsBtn').addEventListener('click', () => openSettings());
+    $('#timerBtn').addEventListener('click', openTimers);
+    $('#alarm').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-alarm]');
+      if (!b || !alarmId) return;
+      if (b.getAttribute('data-alarm') === 'more') addMinute(alarmId); else removeTimer(alarmId);
+      hideAlarm();
+      checkTimers(); // the next finished timer, if any
+    });
     $('#status').addEventListener('click', () => {
       if (isDemo()) { openSettings(); return; }
       if (sync.msg && sync.state !== 'ok') toast(sync.msg, 6000);
@@ -2291,6 +2487,7 @@
       if (!a) return;
       const act = a.getAttribute('data-act');
       if (act === 'settings') openSettings();
+      else if (act === 'timers') openTimers();
     });
 
     $('#modalWrap').addEventListener('click', (e) => { if (e.target === $('#modalWrap')) closeModal(); });
@@ -2308,6 +2505,8 @@
     window.addEventListener('resize', fitForecast);
     window.addEventListener('orientationchange', () => setTimeout(fitForecast, 300));
     document.addEventListener('touchend', requestWakeLock, { passive: true });
+    // a timer restored after a reload can only beep once the iPad has been touched again
+    document.addEventListener('touchend', () => { if (timers.length && (!audioCtx || audioCtx.state === 'suspended')) unlockAudio(); }, { passive: true });
     document.addEventListener('click', requestWakeLock);
   }
 
@@ -2323,7 +2522,7 @@
       .then((html) => {
         const m = /app\.js\?v=([\w.-]+)/.exec(html);
         if (!m || m[1] === APP_VERSION || load('hd.reloadedFor', '') === m[1]) return;
-        if (modalOpen) { lastUpdateCheck = 0; return; } // don't yank Settings away mid-edit; retry on the next check
+        if (modalOpen || timers.length) { lastUpdateCheck = 0; return; } // not mid-edit or mid-timer; retry on the next check
         save('hd.reloadedFor', m[1]);
         location.reload();
       })

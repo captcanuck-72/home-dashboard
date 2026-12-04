@@ -9,6 +9,7 @@ A full-screen family dashboard for an iPad on the wall or kitchen counter:
 - **Ask Gemini**: a voice assistant in a pop-up. Tap the button, ask out loud, and the answer appears and is read aloud; follow-up questions keep the conversation going
 - **Messages**: a family message board kept in a Google Tasks list called **Messages**. Post from your phone or tap **+** on the iPad, address a message to someone so it gets their coloured name tag, and tap it to clear it.
 - **School lunches**: Monday to Friday lunch orders (titled with your child's name, set in Settings); tap a day to edit, with quick picks for repeat orders
+- **Timers**: tap the timer button (top right) for 5, 10, 15 or 20 minutes, or a custom time with a name. Running timers count down under the clock, and a full-screen alert beeps and says what's done
 - **Night clock**: from 10 PM to 6 AM the screen goes black with a dim clock; tap to wake
 
 There are no servers to run and nothing to pay for. The dashboard is a static web page, and your Google data comes from a small script that runs inside your own Google account.
@@ -118,6 +119,16 @@ Good to know:
 - Google's free tier has daily limits that are generous for a family. Google's terms let it use free-tier conversations to improve its products, so don't share anything private with it.
 - If the mic button says it isn't allowed (some iPadOS versions block it in Home Screen apps), tap the text box and use the 🎤 on the keyboard instead.
 - **Open the Gemini website** at the bottom of the pop-up still opens the full Gemini site if you need it.
+
+## Timers
+
+Tap the **timer button** (top right, between the sync status and ⚙️) to open Timers.
+
+- Tap **5**, **10**, **15** or **20 min** to start one straight away, or enter minutes and seconds under **Custom** and tap **Start**. Type a **Name** first (for example "Pasta") to label it; otherwise it's called "10-minute timer" and so on.
+- The soonest timer counts down under the clock, with "+2" when more are running. Tap it to see them all, add a minute, pause or cancel.
+- When a timer finishes, a full-screen alert shows its name, beeps every second or so (for up to 3 minutes), and says "Pasta is done." Tap **Stop**, or **+1 minute** to keep going. It also wakes the night clock.
+- Timers keep running if the dashboard reloads, and it won't install an update in the middle of a timer.
+- For the beep to sound, the iPad needs its volume up and must not be muted. A timer that finished while the dashboard was reloading beeps once the screen has been touched.
 
 ## Messages
 

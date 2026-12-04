@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>Home</title>
-  <link rel="stylesheet" href="styles.css?v=1.8.1">
+  <link rel="stylesheet" href="styles.css?v=1.9">
 </head>
 <body>
   <main class="dash" id="dash">
@@ -21,6 +21,7 @@
       <div class="clock">
         <div class="time" id="time"></div>
         <div class="date" id="date"></div>
+        <div class="clock-timers" id="clockTimers"></div>
       </div>
 
       <section class="card weather" id="weather" aria-label="Weather (tap for details)"></section>
@@ -29,6 +30,7 @@
         <button class="ai-btn" id="aiBtn" type="button"><span data-icon="sparkle"></span>Ask Gemini</button>
         <div class="actions-row">
           <button class="status" id="status" type="button"></button>
+          <button class="icon-btn" id="timerBtn" type="button" aria-label="Timers"><span data-icon="timer"></span></button>
           <button class="icon-btn" id="settingsBtn" type="button" aria-label="Settings"><span data-icon="sliders"></span></button>
         </div>
       </div>
@@ -105,9 +107,10 @@
     </div>
   </div>
   <div class="modal-wrap" id="modalWrap"><div class="modal" id="modal" role="dialog" aria-modal="true"></div></div>
+  <div class="alarm" id="alarm" role="alertdialog" aria-live="assertive"></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Bump ?v= (and APP_VERSION in app.js) on every release so iPads fetch the new files. -->
-  <script src="app.js?v=1.8.1"></script>
+  <script src="app.js?v=1.9"></script>
 </body>
 </html>
