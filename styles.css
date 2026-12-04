@@ -232,6 +232,9 @@ svg.ic.big { width: 2.6rem; height: 2.6rem; stroke-width: 1.5; }
 .wx-hl span { color: var(--faint); margin-left: .15rem; }
 .wx-pp { font-size: .7rem; font-weight: 700; color: var(--rain); min-height: .9rem; }
 @media (orientation: landscape) and (max-width: 1100px) {
+  .add-row { gap: .35rem; }
+  .add-row .round-btn { width: 2.45rem; height: 2.45rem; }
+  .add-row input { height: 2.45rem; padding: 0 .8rem; }
   .time { font-size: 3.9rem; }
   .time .ampm { font-size: 1.15rem; }
   .wx-now > .wx-icon { width: 3.3rem; height: 3.3rem; }
@@ -536,6 +539,27 @@ svg.ic.big { width: 2.6rem; height: 2.6rem; stroke-width: 1.5; }
   .mv-evs { display: none; }
   .mv-dots { display: flex; }
 }
+
+/* barcode scanner */
+.modal.modal-scan { max-width: 38rem; }
+.scan-view { position: relative; height: 0; padding-top: 60%; border-radius: 16px; overflow: hidden; background: #000; }
+.scan-view video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+.scan-view.mirror video { transform: scaleX(-1); }
+.scan-frame {
+  position: absolute; left: 12%; right: 12%; top: 28%; bottom: 28%; pointer-events: none;
+  border: 2px solid rgba(255, 255, 255, .85); border-radius: 12px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .35);
+}
+.scan-frame i {
+  position: absolute; left: 6%; right: 6%; top: 50%; height: 2px; background: #ff5a5a; box-shadow: 0 0 8px #ff5a5a;
+  animation: scanline 1.6s ease-in-out infinite alternate;
+}
+@keyframes scanline { from { transform: translateY(-1.5rem); } to { transform: translateY(1.5rem); } }
+.scan-status { margin: .8rem 0 0; min-height: 1.3em; font-weight: 650; color: var(--muted); }
+.scan-status.ok { color: var(--good); }
+.scan-status.warn { color: var(--warn); }
+.scan-status.bad { color: var(--bad); }
+.scan-result { margin: .7rem 0 0; }
+.scan-result .btn { flex: none; }
 
 /* ───────── toast ───────── */
 .toast {

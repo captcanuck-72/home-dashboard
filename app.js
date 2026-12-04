@@ -94,6 +94,8 @@
     tick: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     play: '<path d="M7 4.5v15l12-7.5z"/>',
     month: '<rect x="3" y="4.5" width="18" height="17" rx="2.5"/><path d="M16 2.5v4M8 2.5v4M3 10h18M7.5 14h.01M12 14h.01M16.5 14h.01M7.5 17.5h.01M12 17.5h.01M16.5 17.5h.01"/>',
+    barcode: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7.5 8v8M11 8v8M14 8v8M17 8v8"/>',
+    switchcam: '<path d="M20 7h-3.2l-1.6-2.4a1.4 1.4 0 0 0-1.2-.6h-4a1.4 1.4 0 0 0-1.2.6L7.2 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M9 13.5a3 3 0 0 1 5.2-2M15 12.5a3 3 0 0 1-5.2 2M14.2 9.5v2h-2M9.8 16.5v-2h2"/>',
     message: '<path d="M21 14.5a2 2 0 0 1-2 2H8l-4.5 4V5.5a2 2 0 0 1 2-2H19a2 2 0 0 1 2 2z"/>',
     alert: '<circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
   };
@@ -104,7 +106,7 @@
 
   // Bump this together with the ?v= numbers in index.html on every release.
   // The dashboard notices a new number on the website and reloads itself.
-  const APP_VERSION = '1.6';
+  const APP_VERSION = '1.7';
 
   const LANG = navigator.language || 'en-US';
   const LOCALE_12H = /[ap]\.?\s?m\.?/i.test(new Date(2020, 0, 1, 13).toLocaleTimeString(LANG));
@@ -1127,7 +1129,11 @@
 
   function addGroceryText(text, voice) {
     const items = parseItems(text, voice);
-    if (!items.length) return;
+    if (items.length) addGroceryItems(items);
+  }
+
+  // Adds items to the grocery list (skipping ones already on it). Returns how many were new.
+  function addGroceryItems(items) {
     const have = {};
     (data.groceries || []).forEach((g) => { have[g.title.toLowerCase()] = 1; });
     const fresh = [], dupes = [];
@@ -1136,7 +1142,7 @@
       if (have[k]) dupes.push(i); else { have[k] = 1; fresh.push(i); }
     });
     if (dupes.length) toast(listJoin(dupes) + (dupes.length > 1 ? ' are' : ' is') + ' already on the list');
-    if (!fresh.length) return;
+    if (!fresh.length) return 0;
 
     const temps = fresh.map((t, i) => ({ id: 'tmp' + Date.now() + '-' + i, title: t, saving: true }));
     data.groceries = temps.concat(data.groceries || []);
@@ -1153,6 +1159,140 @@
         renderGroceries();
         toast('Couldn’t add — ' + err.message, 5000);
       });
+    return fresh.length;
+  }
+
+  /* ──────────────────────────── barcode scanner (groceries) ──────────────────────────── */
+
+  // Safari can't read barcodes by itself, so the scanner uses ZXing (vendor/), loaded on first use.
+  const ZXING_SRC = 'vendor/zxing-library-0.23.0.min.js';
+  let zxingLoading = null;
+  function loadZXing() {
+    if (window.ZXing) return Promise.resolve(window.ZXing);
+    if (!zxingLoading) {
+      zxingLoading = new Promise((resolve, reject) => {
+        const tag = document.createElement('script');
+        tag.src = ZXING_SRC;
+        tag.onload = () => (window.ZXing ? resolve(window.ZXing) : reject(new Error('The scanner didn’t load properly')));
+        tag.onerror = () => { zxingLoading = null; tag.remove(); reject(new Error('Couldn’t load the scanner. Check the internet connection.')); };
+        document.head.appendChild(tag);
+      });
+    }
+    return zxingLoading;
+  }
+
+  // Barcode → product name via Open Food Facts (free, no account). '' when the product isn't listed.
+  function lookupBarcode(code) {
+    const url = 'https://world.openfoodfacts.org/api/v2/product/' + encodeURIComponent(code) +
+      '.json?fields=product_name,product_name_en,generic_name,brands,quantity';
+    return fetchJSON(url, null, 12000)
+      .catch((err) => { if (/HTTP 404/.test(err.message)) return null; throw err; }) // "not found" comes back as a 404
+      .then((j) => {
+        const pr = j && j.status === 1 && j.product;
+        if (!pr) return '';
+        let name = String(pr.product_name_en || pr.product_name || pr.generic_name || '').replace(/\s+/g, ' ').trim();
+        if (!name) return '';
+        const brand = String(pr.brands || '').split(',')[0].trim();
+        if (brand && name.toLowerCase().indexOf(brand.toLowerCase()) < 0) name = brand + ' ' + name;
+        const qty = String(pr.quantity || '').trim();
+        if (qty && qty.length <= 12 && name.toLowerCase().indexOf(qty.toLowerCase()) < 0) name += ' ' + qty;
+        return name.slice(0, 120);
+      });
+  }
+
+  function openScanner() {
+    // A dashboard on a stand usually has its back camera facing the wall, so start with the front one.
+    let facing = load('hd.scanCam', 'user');
+    let reader = null, busy = false, closed = false, lastCode = '', lastAt = 0;
+    const flipLabel = () => icon('switchcam') + (facing === 'user' ? 'Use back camera' : 'Use front camera');
+    const m = openModal(
+      '<div class="modal-head"><h2>Scan groceries</h2><button class="icon-btn" type="button" data-close aria-label="Close">' + icon('close') + '</button></div>' +
+      '<div class="scan-view' + (facing === 'user' ? ' mirror' : '') + '"><video id="scanVideo" playsinline muted autoplay></video>' +
+        '<div class="scan-frame"><i></i></div></div>' +
+      '<div class="scan-status" id="scanStatus">Starting the camera…</div>' +
+      '<form class="ask-row scan-result hidden" id="scanResult">' +
+        '<input type="text" id="scanName" maxlength="120" autocomplete="off" placeholder="Product name">' +
+        '<button type="submit" class="btn primary">Add to list</button></form>' +
+      '<div class="modal-foot"><button class="btn" type="button" id="scanFlip">' + flipLabel() + '</button><span class="grow"></span>' +
+        '<button class="btn hidden" type="button" id="scanAgain">Skip</button>' +
+        '<button class="btn" type="button" data-close>Done</button></div>',
+      { cls: 'modal-scan', onClose: () => { closed = true; stop(); } });
+    const video = $('#scanVideo', m), result = $('#scanResult', m), nameBox = $('#scanName', m);
+    const HINT = 'Hold a barcode up to the camera, about a hand’s length away.';
+    const status = (text, cls) => { const el = $('#scanStatus', m); el.textContent = text; el.className = 'scan-status' + (cls ? ' ' + cls : ''); };
+
+    function stop() {
+      if (reader) { try { reader.reset(); } catch (e) { /* already stopped */ } reader = null; }
+      const stream = video.srcObject;
+      if (stream && stream.getTracks) stream.getTracks().forEach((t) => t.stop());
+      video.srcObject = null;
+    }
+    function start() {
+      status('Starting the camera…');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { status('The camera isn’t available in this browser.', 'bad'); return; }
+      loadZXing()
+        .then((ZX) => {
+          if (closed) return null;
+          const hints = new Map();
+          hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [ZX.BarcodeFormat.EAN_13, ZX.BarcodeFormat.EAN_8, ZX.BarcodeFormat.UPC_A, ZX.BarcodeFormat.UPC_E]);
+          reader = new ZX.BrowserMultiFormatReader(hints, 200);
+          return reader.decodeFromConstraints(
+            { audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } },
+            video, (res) => { if (res) found(res.getText()); });
+        })
+        .then(() => { if (!closed && !busy) status(HINT); })
+        .catch((err) => {
+          if (closed) return;
+          const n = err && err.name;
+          status(n === 'NotAllowedError' || n === 'SecurityError'
+            ? 'Camera access is blocked. On the iPad go to Settings → Safari → Camera, choose Allow, then try again.'
+            : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'No camera found.' : 'Couldn’t start the camera: ' + ((err && err.message) || err), 'bad');
+        });
+    }
+    function found(code) {
+      if (busy || closed) return;
+      if (code === lastCode && Date.now() - lastAt < 8000) return; // the same item is still in front of the camera
+      busy = true; lastCode = code; lastAt = Date.now();
+      if (navigator.vibrate) navigator.vibrate(60);
+      status('Found ' + code + '. Looking it up…');
+      lookupBarcode(code)
+        .then((name) => show(name, name ? 'Found it. Check the name, then add it.' : 'This product isn’t in the database (' + code + '). Type a name for it:', name ? 'ok' : 'warn'))
+        .catch(() => show('', 'Couldn’t look it up (no internet?). Type a name for it:', 'warn'));
+    }
+    function show(name, msg, cls) {
+      if (closed) return;
+      status(msg, cls);
+      result.classList.remove('hidden');
+      $('#scanAgain', m).classList.remove('hidden');
+      nameBox.value = name;
+      if (!name) nameBox.focus();
+    }
+    function resume(msg) {
+      busy = false;
+      lastAt = Date.now();
+      result.classList.add('hidden');
+      $('#scanAgain', m).classList.add('hidden');
+      status(msg || HINT);
+    }
+    result.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = nameBox.value.trim();
+      if (!name) { nameBox.focus(); return; }
+      nameBox.blur();
+      const added = addGroceryItems([name.charAt(0).toUpperCase() + name.slice(1)]);
+      resume(added ? 'Added ' + name + '. Scan the next item, or tap Done.' : name + ' is already on the list. Scan the next item, or tap Done.');
+    });
+    $('#scanAgain', m).addEventListener('click', () => resume());
+    $('#scanFlip', m).addEventListener('click', () => {
+      facing = facing === 'user' ? 'environment' : 'user';
+      save('hd.scanCam', facing);
+      $('#scanFlip', m).innerHTML = flipLabel();
+      $('.scan-view', m).classList.toggle('mirror', facing === 'user');
+      stop();
+      resume('Switching camera…');
+      start();
+    });
+    start();
   }
 
   function onGroceryTap(id) {
@@ -1936,6 +2076,7 @@
       openWeatherDetail(t ? +t.getAttribute('data-wx') : 0);
     });
     $('#taskAdd').addEventListener('click', openTaskComposer);
+    $('#scanBtn').addEventListener('click', openScanner);
     $('#msgBody').addEventListener('click', (e) => {
       const li = e.target.closest('[data-mid]');
       if (li) onMessageTap(li.getAttribute('data-mid'));

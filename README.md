@@ -5,7 +5,7 @@ A full-screen family dashboard for an iPad on the wall or kitchen counter:
 - **Clock & weather**: the current temperature and "feels like", a rain/snow heads-up for the next 12 hours, and a multi-day forecast. Tap the weather for the full day (hour by hour, high/low, chance and amount of rain or snow, wind and gusts, humidity, UV, sunrise and sunset), or tap a forecast day for that day (Open-Meteo, free, no account)
 - **Calendar**: events merged from all your Google Calendars, colour-coded, with the current event highlighted. The month button opens a month grid; tap any day to see all of its events, and use ‹ › to move between months
 - **Tasks**: the Google Tasks lists you choose (just **Family** by default), sorted by due date. Tap **+** to add one (type or say it, pick the list and an optional due date), and tap a task to check it off (tap again within 2½ seconds to undo)
-- **Groceries**: type or tap the mic to add items ("milk, eggs and bread" becomes three items). The list lives in Google Tasks (the **Groceries** list unless you pick another in Settings), so it is also on your phone in the Google Tasks app at the store.
+- **Groceries**: type, tap the mic, or tap the barcode button and scan a product to add items ("milk, eggs and bread" becomes three items). The list lives in Google Tasks (the **Groceries** list unless you pick another in Settings), so it is also on your phone in the Google Tasks app at the store.
 - **Ask Gemini**: one tap opens Gemini
 - **Messages**: a family message board kept in a Google Tasks list called **Messages**. Post from your phone or tap **+** on the iPad, address a message to someone so it gets their coloured name tag, and tap it to clear it.
 - **School lunches**: Monday to Friday lunch orders (titled with your child's name, set in Settings); tap a day to edit, with quick picks for repeat orders
@@ -91,6 +91,16 @@ The page refreshes Google data every 5 minutes and weather every 15, reloads its
 
   The shortcut adds to the list called **Groceries**. If you picked a different grocery list in the dashboard's Settings, set `GROCERY_LIST_NAME` in `Code.gs` to that list's name (then deploy a new version) so Siri and the dashboard use the same list.
 - **Phone at the store**: open the **Google Tasks** app, go to your grocery list, and check items off. They disappear from the dashboard too.
+
+## Scanning groceries
+
+Tap the barcode button in the Groceries card (next to the mic) and hold a product's barcode up to the camera, about a hand's length away.
+
+- The product is looked up in [Open Food Facts](https://world.openfoodfacts.org), a free product database, and its name appears in a box, for example "Kraft Smooth Peanut Butter 1 kg". Edit it if you like, then tap **Add to list**. The camera stays on for the next item; tap **Done** when finished.
+- If a product isn't in the database (some store brands aren't), type a name for it instead.
+- The scanner starts with the **front camera**, since a dashboard on a stand usually has its back camera facing the wall. **Use back camera** switches, and the dashboard remembers your choice.
+- The first time, the iPad asks for permission to use the camera. If you said no, go to **Settings → Safari → Camera** and choose **Allow** (or **Ask**).
+- Only the barcode number is sent to Open Food Facts, nothing else. The barcode reader is the open-source ZXing library, included in `vendor/` (Apache 2.0 licence), and loads only when you open the scanner.
 
 ## Ask Gemini
 

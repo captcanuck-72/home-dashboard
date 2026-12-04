@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>Home</title>
-  <link rel="stylesheet" href="styles.css?v=1.6">
+  <link rel="stylesheet" href="styles.css?v=1.7">
 </head>
 <body>
   <main class="dash" id="dash">
@@ -62,8 +62,9 @@
         <span class="card-meta" id="groceryMeta"></span>
       </div>
       <form class="add-row" id="groceryForm" autocomplete="off">
-        <input id="groceryInput" type="text" placeholder="Add an item…" autocapitalize="sentences" autocorrect="on" spellcheck="false" aria-label="Grocery item">
+        <input id="groceryInput" type="text" placeholder="Add item…" autocapitalize="sentences" autocorrect="on" spellcheck="false" aria-label="Grocery item">
         <button type="button" class="round-btn mic" id="micBtn" aria-label="Add by voice"><span data-icon="mic"></span></button>
+        <button type="button" class="round-btn scan" id="scanBtn" aria-label="Scan a barcode"><span data-icon="barcode"></span></button>
         <button type="submit" class="round-btn add" aria-label="Add item"><span data-icon="plus"></span></button>
       </form>
       <div class="card-body" id="groceryBody"></div>
@@ -107,6 +108,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Bump ?v= (and APP_VERSION in app.js) on every release so iPads fetch the new files. -->
-  <script src="app.js?v=1.6"></script>
+  <script src="app.js?v=1.7"></script>
 </body>
 </html>
