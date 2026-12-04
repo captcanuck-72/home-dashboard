@@ -60,13 +60,20 @@
       });
   }
 
-  // Replace a container's HTML only when it changed, and keep its scroll position.
+  // Replace a container's HTML only when it changed, and keep its scroll position. True if it changed.
   function setHTML(el, html) {
-    if (!el || el._html === html) return;
+    if (!el || el._html === html) return false;
     const top = el.scrollTop;
     el.innerHTML = html;
     el._html = html;
     el.scrollTop = top;
+    return true;
+  }
+
+  // Put an item back where it was after a save failed (unless a refresh already brought it back).
+  function restoreAt(list, item, index) {
+    if (list.some((x) => x.id === item.id)) return;
+    list.splice(Math.min(Math.max(index, 0), list.length), 0, item);
   }
 
   const listJoin = (arr) => arr.length <= 1 ? (arr[0] || '') : arr.slice(0, -1).join(', ') + ' and ' + arr[arr.length - 1];
@@ -74,7 +81,11 @@
 
   /* ──────────────────────────── icons ──────────────────────────── */
 
+  const SYNC_CLOUD = '<path d="M17.5 19H7a5 5 0 0 1-.9-9.92A6.5 6.5 0 0 1 18.4 9.1 5 5 0 0 1 17.5 19z"/>';
   const ICONS = {
+    cloud: SYNC_CLOUD,
+    cloudok: SYNC_CLOUD + '<path d="M9.2 14.2l2 2 3.8-4"/>',
+    cloudoff: SYNC_CLOUD + '<path d="M3 3l18 18"/>',
     calendar: '<rect x="3" y="4.5" width="18" height="17" rx="2.5"/><path d="M16 2.5v4M8 2.5v4M3 10h18"/>',
     check: '<path d="M9 11.5l3 3L21 5"/><path d="M20 12.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10"/>',
     cart: '<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.6 12.2a1.8 1.8 0 0 0 1.8 1.4h8.4a1.8 1.8 0 0 0 1.8-1.4L21.5 7H6"/>',
@@ -111,7 +122,7 @@
 
   // Bump this together with the ?v= numbers in index.html on every release.
   // The dashboard notices a new number on the website and reloads itself.
-  const APP_VERSION = '1.9';
+  const APP_VERSION = '1.10';
 
   const LANG = navigator.language || 'en-US';
   const LOCALE_12H = /[ap]\.?\s?m\.?/i.test(new Date(2020, 0, 1, 13).toLocaleTimeString(LANG));
@@ -137,6 +148,7 @@
     msgNames: '',      // e.g. "Sam, Alex": the "For" buttons and coloured name tags on messages
     messageListId: '', // '' = the Google Tasks list called "Messages"; or the list ID picked in Settings
     aiSpeak: true, // read Gemini's answers aloud
+    aiShare: true, // send Gemini a short summary of the dashboard with each question
   };
 
   let S = Object.assign({}, DEFAULTS, load('hd.settings', {}));
@@ -218,9 +230,9 @@
   const Backend = {
     loadAll: () => isDemo() ? Promise.resolve(Demo.loadAll()) : api('all', Object.assign(calRange(), choiceParams())),
     // Everything Settings can choose from: { calendars, taskLists, groceryListId }
-    listChoices: () => isDemo()
+    listChoices: (cfg) => (cfg ? !cfg.apiUrl : isDemo())
       ? Promise.resolve(Demo.choices())
-      : api('lists').then((r) => ({ calendars: r.calendars || [], taskLists: r.taskLists || [], groceryListId: r.groceryListId || '', messageListId: r.messageListId || '' })),
+      : api('lists', null, cfg).then((r) => ({ calendars: r.calendars || [], taskLists: r.taskLists || [], groceryListId: r.groceryListId || '', messageListId: r.messageListId || '' })),
     addTask: (t) => isDemo() ? Promise.resolve(Demo.addTask(t)) : api('addTask', Object.assign({ title: t.title, listId: t.listId || '', due: t.due || '' }, choiceParams())),
     completeTask: (t) => isDemo() ? Promise.resolve(Demo.completeTask(t)) : api('completeTask', Object.assign({ listId: t.listId, taskId: t.id }, choiceParams())),
     addGroceries: (items) => isDemo() ? Promise.resolve(Demo.addGroceries(items)) : api('addGrocery', Object.assign({ items: items }, choiceParams())),
@@ -241,10 +253,10 @@
       home: { name: 'Home', color: '#e4a700' },
     };
     const today0 = () => startOfDay(new Date());
-    function timed(id, day, h, m, mins, title, cal, loc) {
+    function timed(id, day, h, m, mins, title, cal, loc, notes) {
       const s = addDays(today0(), day); s.setHours(h, m, 0, 0);
       const c = cal === 'kid' ? { name: S.childName || 'Kids', color: CALS.kid.color } : CALS[cal];
-      return { id: id, calId: cal, title: title, start: s.toISOString(), end: new Date(s.getTime() + mins * 6e4).toISOString(), allDay: false, location: loc || '', calendar: c.name, color: c.color };
+      return { id: id, calId: cal, title: title, start: s.toISOString(), end: new Date(s.getTime() + mins * 6e4).toISOString(), allDay: false, location: loc || '', description: notes || '', calendar: c.name, color: c.color };
     }
     function allDay(id, day, days, title, cal) {
       const s = addDays(today0(), day);
@@ -256,8 +268,8 @@
       return [
         timed('e1', 0, 7, 0, 30, 'Morning run', 'family'),
         timed('e2', 0, 10, 30, 60, 'Brunch with the Parkers', 'family', 'Corner Café'),
-        timed('e3', 0, 15, 30, 45, 'Dentist — ' + kid, 'kid', 'Bright Smiles Dental'),
-        timed('e4', 0, 18, 0, 90, 'Soccer practice', 'kid', 'Community field'),
+        timed('e3', 0, 15, 30, 45, 'Dentist — ' + kid, 'kid', 'Bright Smiles Dental\n214 Main Street, Suite 3', 'Cleaning and check-up. Bring the insurance card.'),
+        timed('e4', 0, 18, 0, 90, 'Soccer practice', 'kid', 'Community field', 'Water bottle, shin guards and cleats.\nPick-up at 7:30 by the north gate.'),
         allDay('e5', 1, 1, 'Pizza day', 'school'),
         timed('e6', 1, 9, 0, 60, 'Team planning', 'work'),
         timed('e7', 1, 16, 30, 45, 'Piano lesson', 'kid'),
@@ -464,15 +476,17 @@
 
   function renderStatus() {
     const b = $('#status');
-    let html;
-    if (isDemo()) html = '<i class="dot demo"></i>Demo';
-    else if (sync.state === 'loading' && !sync.at) html = '<i class="dot busy"></i>Sync…';
-    else if (sync.state === 'error') html = '<i class="dot bad"></i>Offline';
-    else if (sync.at) html = '<i class="dot ' + (sync.state === 'warn' ? 'warn' : sync.state === 'loading' ? 'busy' : 'ok') + '"></i>' + esc(fmtTime(sync.at).t);
-    else html = '<i class="dot"></i>…';
+    let html, label;
+    if (isDemo()) { html = '<i class="dot demo"></i>Demo'; label = 'Showing demo data. Tap to connect Google.'; }
+    else if (sync.state === 'loading' && !sync.at) { html = icon('cloud', 'st-busy') + 'Sync…'; label = 'Syncing with Google…'; }
+    else if (sync.state === 'error') { html = icon('cloudoff', 'st-bad') + 'Offline'; label = 'Can’t reach Google' + (sync.at ? ' (last synced ' + fmtTimeStr(sync.at) + ')' : '') + '. Tap to try again.'; }
+    else if (sync.at) {
+      html = icon(sync.state === 'warn' ? 'cloud' : 'cloudok', sync.state === 'warn' ? 'st-warn' : sync.state === 'loading' ? 'st-busy' : 'st-ok') + esc(fmtTime(sync.at).t);
+      label = 'Synced with Google at ' + fmtTimeStr(sync.at) + (sync.state === 'warn' ? ', with a problem (tap for details)' : '') + '. Tap to sync now.';
+    } else { html = icon('cloud') + '…'; label = 'Not synced yet'; }
     setHTML(b, html);
-    b.setAttribute('aria-label', isDemo() ? 'Demo data — open settings to connect Google' : 'Last updated — tap to refresh');
-    b.title = isDemo() ? 'Showing demo data. Tap to connect Google.' : (sync.at ? 'Updated ' + fmtTimeStr(sync.at) : '');
+    b.setAttribute('aria-label', label);
+    b.title = label;
   }
 
   /* ──────────────────────────── data refresh ──────────────────────────── */
@@ -640,7 +654,7 @@
       setHTML(el, '<div class="wx-empty">' + esc(weatherErr || 'Loading weather…') + '</div>');
       return;
     }
-    const c = w.current, r = Math.round;
+    const c = w.current, r = Math.round, d0 = w.daily[0];
     const soon = w.sample ? null : precipSoon(w);
     const tag = weatherErr ? '<span class="wx-tag bad">Offline</span>'
       : soon ? '<span class="wx-tag">' + esc(soon.what + (soon.now ? ' now' : ' ~' + fmtHour(soon.time))) + '</span>'
@@ -656,7 +670,8 @@
       '<button type="button" class="wx-now" data-wx="0" aria-label="Today’s weather details">' +
         '<span class="wx-icon">' + wxIcon(c.code, c.isDay) + '</span>' +
         '<span class="wx-temp">' + r(c.temp) + '°</span>' +
-        '<span class="wx-text"><span class="wx-feels">Feels ' + r(c.feels) + '°</span>' + tag + '</span>' +
+        '<span class="wx-text"><span class="wx-feels">Feels ' + r(c.feels) + '°</span>' +
+          (d0 ? '<span class="wx-today" aria-label="Today: high ' + r(d0.max) + '°, low ' + r(d0.min) + '°">' + wxTodayForms(d0)[0] + '</span>' : '') + tag + '</span>' +
       '</button>' +
       '<div class="wx-days">' + days + '</div>');
     fitForecast();
@@ -739,8 +754,28 @@
     show(Math.max(0, Math.min(n - 1, i || 0)));
   }
 
+  // Today's high / low under "Feels": full, shorter, shortest (it never makes the card wider than "Feels …" does).
+  function wxTodayForms(d) {
+    const hi = '<b>' + Math.round(d.max) + '°</b>', lo = '<b>' + Math.round(d.min) + '°</b>';
+    return ['H ' + hi + ' · L ' + lo, 'H ' + hi + ' L ' + lo, '↑' + hi + ' ↓' + lo];
+  }
+  function fitTodayHL() {
+    const el = $('#weather .wx-today');
+    if (!el || !weather || !weather.daily[0]) return;
+    const forms = wxTodayForms(weather.daily[0]);
+    el.classList.remove('free');
+    for (let i = 0; i < forms.length; i++) {
+      el.innerHTML = forms[i];
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+    }
+    // nothing fits (e.g. "Feels 1°" over "H -8° L -15°"): a few pixels wider beats cut-off numbers
+    el.innerHTML = forms[1];
+    el.classList.add('free');
+  }
+
   // Show as many forecast days as fit (narrow iPads get fewer).
   function fitForecast() {
+    fitTodayHL();
     const box = $('#weather .wx-days');
     if (!box) return;
     const tiles = $$('.wx-day', box);
@@ -831,12 +866,75 @@
     }
     if (ev.calendar) sub.push(ev.calendar);
     if (ev.location) sub.push(ev.location.split('\n')[0]);
-    return '<div class="ev' + (past ? ' past' : '') + (live ? ' live' : '') + '" style="--c:' + safeColor(ev.color) + '">' +
+    return '<div class="ev' + (past ? ' past' : '') + (live ? ' live' : '') + '" style="--c:' + safeColor(ev.color) + '" data-ek="' + esc(evKey(ev)) + '" role="button" tabindex="0">' +
       time +
       '<div class="ev-main">' +
         '<div class="ev-title">' + (live ? '<span class="now-tag">Now</span>' : '') + esc(ev.title) + '</div>' +
         (sub.length ? '<div class="ev-sub">' + esc(sub.join(' · ')) + '</div>' : '') +
       '</div></div>';
+  }
+
+  /* ──────────────────────────── event details ──────────────────────────── */
+
+  const evKey = (ev) => (ev.id || '') + '|' + ev.start;
+  // The event behind a tapped row: in the Calendar card, or in a month already loaded.
+  function findEvent(key, more) {
+    const pools = [more || [], data.events || []].concat(Object.keys(monthCache).map((k) => monthCache[k].events || []));
+    for (let i = 0; i < pools.length; i++) {
+      const hit = pools[i].filter((ev) => evKey(ev) === key)[0];
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function fmtDuration(ms) {
+    const mins = Math.round(ms / 6e4), h = Math.floor(mins / 60), m = mins % 60;
+    if (mins >= 2 * 24 * 60) return Math.round(mins / 1440) + ' days';
+    return h ? h + ' h' + (m ? ' ' + m + ' min' : '') : m + ' min';
+  }
+
+  // "Friday, December 4" (+ the year when it isn't this year)
+  function longDate(d) {
+    return DOW_LONG[d.getDay()] + ', ' + MON_LONG[d.getMonth()] + ' ' + d.getDate() + (d.getFullYear() !== new Date().getFullYear() ? ', ' + d.getFullYear() : '');
+  }
+
+  // When an event happens, in full: [main line, second line]
+  function eventWhen(ev) {
+    const r = evRange(ev);
+    if (ev.allDay) {
+      const last = addDays(r.e, -1), days = Math.round((startOfDay(r.e) - startOfDay(r.s)) / DAY);
+      return days > 1 ? [longDate(r.s) + ' – ' + longDate(last), 'All day · ' + days + ' days'] : [longDate(r.s), 'All day'];
+    }
+    if (ymd(r.s) === ymd(r.e) || r.e - r.s <= 1) {
+      return [longDate(r.s), fmtTimeStr(r.s) + (r.e - r.s > 1 ? ' – ' + fmtTimeStr(r.e) + ' (' + fmtDuration(r.e - r.s) + ')' : '')];
+    }
+    return [longDate(r.s) + ', ' + fmtTimeStr(r.s), 'until ' + longDate(r.e) + ', ' + fmtTimeStr(r.e) + ' (' + fmtDuration(r.e - r.s) + ')'];
+  }
+
+  // back: a function that reopens where we came from (the month view)
+  function openEventDetail(ev, back) {
+    if (!ev) return;
+    const when = eventWhen(ev), now = new Date(), r = evRange(ev);
+    const state = r.e <= now ? 'Finished' : r.s <= now ? 'Happening now' : '';
+    const row = (ic, html) => '<div class="evd-row">' + ic + '<div class="evd-text">' + html + '</div></div>';
+    const link = /^https:\/\/(www\.)?google\.com\/calendar\//.test(ev.htmlLink || '') ? ev.htmlLink : '';
+    const m = openModal(
+      '<div class="modal-head evd-head" style="--c:' + safeColor(ev.color) + '"><span class="evd-bar"></span>' +
+        '<h2 class="evd-title">' + esc(ev.title) + '</h2>' +
+        '<button class="icon-btn" type="button" data-close aria-label="Close">' + icon('close') + '</button></div>' +
+      '<div class="evd">' +
+        row(icon('calendar'), '<b>' + esc(when[0]) + '</b><span>' + esc(when[1]) + (state ? ' · <em>' + state + '</em>' : '') + '</span>') +
+        (ev.calendar ? row('<span class="evd-swatch" style="background:' + safeColor(ev.color) + '"></span>', '<span>' + esc(ev.calendar) + ' calendar</span>') : '') +
+        (ev.location ? row(icon('pin'), '<span class="evd-pre">' + esc(ev.location) + '</span>') : '') +
+        (ev.description ? row(icon('message'), '<span class="evd-pre evd-notes">' + esc(ev.description) + '</span>') : '') +
+      '</div>' +
+      '<div class="modal-foot">' +
+        (back ? '<button class="btn" type="button" id="evBack">' + icon('left') + 'Month</button>' : '') +
+        '<span class="grow"></span>' +
+        (link ? '<a class="btn" href="' + esc(link) + '" target="_blank" rel="noopener">Google Calendar' + icon('external') + '</a>' : '') +
+        '<button class="btn primary" type="button" data-close>Close</button></div>',
+      { cls: 'modal-event' });
+    if (back) $('#evBack', m).addEventListener('click', back);
   }
 
   /* ──────────────────────────── month view ──────────────────────────── */
@@ -859,10 +957,11 @@
       (b.ev.allDay - a.ev.allDay) || ((a.cont ? 0 : 1) - (b.cont ? 0 : 1)) || (a.r.s - b.r.s) || String(a.ev.title).localeCompare(b.ev.title));
   }
 
-  function openMonthView() {
+  // at: { month, selected } to come back to the same place (from an event's details)
+  function openMonthView(at) {
     const today = startOfDay(new Date());
-    let month = new Date(today.getFullYear(), today.getMonth(), 1);
-    let selected = today;
+    let month = at && at.month ? at.month : new Date(today.getFullYear(), today.getMonth(), 1);
+    let selected = at && at.selected ? at.selected : today;
     let events = null, error = '';
     const m = openModal(
       '<div class="modal-head mv-head">' +
@@ -931,6 +1030,12 @@
       $('#mvDay', m).innerHTML = day;
     }
     m.addEventListener('click', (e) => {
+      const evEl = e.target.closest('[data-ek]');
+      if (evEl) {
+        const keep = { month: month, selected: selected };
+        openEventDetail(findEvent(evEl.getAttribute('data-ek'), events), () => openMonthView(keep));
+        return;
+      }
       const nav = e.target.closest('[data-mv]');
       if (nav) {
         const a = nav.getAttribute('data-mv');
@@ -1012,11 +1117,12 @@
     const t = (data.tasks || []).filter((x) => x.id === id)[0];
     if (!t) return;
     toggleDone('t', id, () => {
+      const at = data.tasks.indexOf(t);
       data.tasks = data.tasks.filter((x) => x.id !== id);
       renderTasks();
       Backend.completeTask(t)
         .then((res) => { if (res && res.tasks) { applyTaskPayload(res.tasks); renderTasks(); } })
-        .catch((err) => { data.tasks.push(t); renderTasks(); toast('Couldn’t complete task — ' + err.message, 5000); });
+        .catch((err) => { restoreAt(data.tasks, t, at); renderTasks(); toast('Couldn’t complete task — ' + err.message, 5000); });
     }, renderTasks);
   }
 
@@ -1304,11 +1410,12 @@
     const g = (data.groceries || []).filter((x) => x.id === id)[0];
     if (!g) return;
     toggleDone('g', id, () => {
+      const at = data.groceries.indexOf(g);
       data.groceries = data.groceries.filter((x) => x.id !== id);
       renderGroceries();
       Backend.checkGrocery(id)
         .then((res) => { if (res && res.groceries) { data.groceries = res.groceries; renderGroceries(); } })
-        .catch((err) => { data.groceries.push(g); renderGroceries(); toast('Couldn’t update — ' + err.message, 5000); });
+        .catch((err) => { restoreAt(data.groceries, g, at); renderGroceries(); toast('Couldn’t update — ' + err.message, 5000); });
     }, renderGroceries);
   }
 
@@ -1400,7 +1507,18 @@
         '<span class="ld-day"><span class="ld-dow">' + DOW[d.getDay()] + '</span><span class="ld-num">' + d.getDate() + '</span></span>' +
         '<span class="ld-order' + (v ? '' : ' empty') + '">' + esc(v || 'Tap to add') + '</span></li>';
     }
-    setHTML($('#lunchBody'), html + '</ul>');
+    if (setHTML($('#lunchBody'), html + '</ul>')) showTodayLunch();
+  }
+
+  // On short screens the lunch card scrolls: make sure today's row is the one you see.
+  // Scrolls the card itself (never the page), and only when the card was redrawn or resized.
+  function showTodayLunch() {
+    const body = $('#lunchBody'), row = body && $('.is-today', body);
+    if (!row || body.scrollHeight <= body.clientHeight + 1) return;
+    const b = body.getBoundingClientRect(), r = row.getBoundingClientRect();
+    const fade = parseFloat(getComputedStyle(document.documentElement).fontSize) * .9 || 15; // the card's faded bottom edge
+    if (r.top < b.top) body.scrollTop -= b.top - r.top;
+    else if (r.bottom > b.bottom - fade) body.scrollTop += r.bottom - (b.bottom - fade);
   }
 
   function lunchSuggestions() {
@@ -1543,11 +1661,12 @@
     const x = (data.messages || []).filter((y) => y.id === id)[0];
     if (!x) return;
     toggleDone('m', id, () => {
+      const at = data.messages.indexOf(x);
       data.messages = data.messages.filter((y) => y.id !== id);
       renderMessages();
       Backend.doneMessage(id)
         .then((res) => { if (res && res.messages) { data.messages = res.messages; renderMessages(); } })
-        .catch((err) => { data.messages.push(x); renderMessages(); toast('Couldn’t clear message — ' + err.message, 5000); });
+        .catch((err) => { restoreAt(data.messages, x, at); renderMessages(); toast('Couldn’t clear message — ' + err.message, 5000); });
     }, renderMessages);
   }
 
@@ -1606,11 +1725,110 @@
   let aiChat = [];   // this conversation: [{ role: 'user' | 'model', text }]
   let aiChatAt = 0;  // when it was last used (a fresh one starts after 15 idle minutes)
 
+  // What Gemini may do on the dashboard. Kept short: older Apps Scripts only pass on the first 500 characters.
+  const AI_ACTIONS = 'You can act on the dashboard: to add to the grocery list, end your answer with [[ADD_GROCERIES: item; item]]; ' +
+    'to start a kitchen timer, end it with [[START_TIMER: seconds | label]]. Only do this when asked, or when the person says yes to your offer. ' +
+    'Say in words what you did; never mention the brackets.';
+
   function aiContext() {
     const now = new Date();
-    return 'It is ' + DOW_LONG[now.getDay()] + ', ' + MON_LONG[now.getMonth()] + ' ' + now.getDate() + ', ' + now.getFullYear() +
+    let ctx = 'It is ' + DOW_LONG[now.getDay()] + ', ' + MON_LONG[now.getMonth()] + ' ' + now.getDate() + ', ' + now.getFullYear() +
       ', ' + fmtTimeStr(now) + '.' + (S.place ? ' The family lives in or near ' + S.place + '.' : '') +
-      ' Use ' + (S.units === 'F' ? 'US units and °F.' : 'metric units and °C.');
+      ' Use ' + (S.units === 'F' ? 'US units and °F.' : 'metric units and °C.') + ' ' + AI_ACTIONS;
+    const snap = S.aiShare ? dashSnapshot() : '';
+    if (snap) ctx += '\n\nThe family dashboard shows this right now (read-only; use it when it helps, don’t recite it unprompted):\n' + snap;
+    return ctx;
+  }
+
+  // A compact, plain-text summary of the dashboard for Gemini (Settings → Ask Gemini → Share dashboard info).
+  function dashSnapshot() {
+    const now = new Date(), today = startOfDay(now), r = Math.round, out = [];
+    const clean = (v, n) => String(v == null ? '' : v).replace(/\[\[|\]\]/g, '').replace(/\s+/g, ' ').trim().slice(0, n || 100);
+    const day = (d) => {
+      const diff = Math.round((startOfDay(d) - today) / DAY);
+      return DOW[d.getDay()] + ' ' + MON[d.getMonth()] + ' ' + d.getDate() + (diff === 0 ? ' (today)' : diff === 1 ? ' (tomorrow)' : '');
+    };
+
+    const w = weather;
+    if (w && !w.sample && w.current) {
+      const c = w.current, d = w.daily || [];
+      out.push('Weather' + (S.place ? ' in ' + clean(S.place.split(',')[0], 40) : '') + ': now ' + r(c.temp) + '° (feels like ' + r(c.feels) + '°), ' +
+        (WMO[c.code] || '').toLowerCase() + (d[0] ? '; today high ' + r(d[0].max) + '°, low ' + r(d[0].min) + '°' + (d[0].pp >= 20 ? ', ' + d[0].pp + '% chance of rain or snow' : '') : '') + '.');
+      const next = d.slice(1, 4).map((x) => day(x.date) + ' ' + r(x.max) + '°/' + r(x.min) + '° ' + (WMO[x.code] || '').toLowerCase() + (x.pp >= 30 ? ' (' + x.pp + '%)' : ''));
+      if (next.length) out.push('Next days: ' + next.join('; ') + '.');
+    }
+
+    if (data.loaded || (data.events || []).length) {
+      const evs = (data.events || []).map((ev) => ({ ev: ev, r: evRange(ev) })).filter((x) => x.r.e > now)
+        .sort((a, b) => a.r.s - b.r.s).slice(0, 30);
+      out.push('Calendar, next ' + S.calendarDays + ' days:' + (evs.length ? '' : ' nothing scheduled.'));
+      evs.forEach((x) => {
+        const ev = x.ev, s = x.r.s, e = x.r.e;
+        const when = ev.allDay
+          ? day(s) + (e - s > DAY ? ' to ' + day(addDays(e, -1)) : '') + ', all day'
+          : day(s) + ' ' + fmtTimeStr(s) + '–' + (ymd(s) === ymd(e) ? '' : day(e) + ' ') + fmtTimeStr(e);
+        out.push('- ' + when + ': ' + clean(ev.title) + (ev.calendar ? ' [' + clean(ev.calendar, 40) + ']' : '') +
+          (ev.location ? ' at ' + clean(String(ev.location).split('\n')[0], 60) : ''));
+      });
+    }
+
+    const tasks = (data.tasks || []).filter((t) => !pending.t[t.id]);
+    if (data.loaded || tasks.length) {
+      out.push('Open tasks:' + (tasks.length ? '' : ' none.'));
+      const multi = (data.taskLists || []).length > 1;
+      tasks.slice(0, 25).forEach((t) => out.push('- ' + clean(t.title) + (t.due ? ' (due ' + day(parseYmd(t.due)) + ')' : '') + (multi && t.list ? ' [' + clean(t.list, 30) + ']' : '')));
+    }
+
+    const groc = (data.groceries || []).filter((g) => !pending.g[g.id]).map((g) => clean(g.title, 60));
+    if (data.loaded || groc.length) out.push('Grocery list: ' + (groc.length ? groc.slice(0, 60).join(', ') : 'empty') + '.');
+
+    const mon = defaultWeekStart(), lunches = [];
+    for (let i = 0; i < 5; i++) {
+      const d = addDays(mon, i), v = (data.lunches || {})[ymd(d)];
+      lunches.push(day(d) + ': ' + (v ? clean(v, 60) : 'nothing entered'));
+    }
+    out.push(lunchTitle() + ' (school lunch orders): ' + lunches.join('; ') + '.');
+
+    const msgs = (data.messages || []).filter((x) => !pending.m[x.id]);
+    if (msgs.length) {
+      out.push('Messages on the board:');
+      msgs.slice(0, 15).forEach((x) => {
+        const rr = splitRecipient(x.text);
+        out.push('- ' + (rr.to ? 'For ' + clean(rr.to, 30) + ': ' : '') + clean(rr.text, 160) + (x.notes ? ' (' + clean(x.notes, 120) + ')' : '') +
+          (x.updated ? ' — posted ' + timeAgo(x.updated) : ''));
+      });
+    }
+    return out.join('\n').slice(0, 7000);
+  }
+
+  // Gemini's [[ADD_GROCERIES: …]] / [[START_TIMER: …]] instructions → { text without them, actions }
+  const AI_ACTION_RE = /\[\[\s*(ADD_GROCERIES|START_TIMER)\s*:?\s*([^\]]*)\]\]/gi;
+  function takeActions(answer) {
+    const acts = [];
+    const text = String(answer).replace(AI_ACTION_RE, (all, kind, arg) => { acts.push({ kind: kind.toUpperCase(), arg: arg.trim() }); return ''; })
+      .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    return { text: text, acts: acts };
+  }
+  // Does what Gemini asked for; returns a short note for each thing done.
+  function runActions(acts) {
+    const notes = [];
+    acts.forEach((a) => {
+      if (a.kind === 'ADD_GROCERIES') {
+        const items = a.arg.split(/\s*[;\n]\s*/).map((t) => t.replace(/^[-•*\s]+/, '').replace(/[.!]+$/, '').trim().slice(0, 80))
+          .filter(Boolean).map((t) => t.charAt(0).toUpperCase() + t.slice(1)).slice(0, 25);
+        if (!items.length) return;
+        const added = addGroceryItems(items);
+        notes.push(added ? 'Added to the grocery list: ' + listJoin(items) : listJoin(items) + (items.length > 1 ? ' are' : ' is') + ' already on the grocery list');
+      } else if (a.kind === 'START_TIMER') {
+        const mm = /^(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?\s*(?:\|\s*([\s\S]*))?$/i.exec(a.arg);
+        const secs = mm ? parseFloat(mm[1]) : NaN;
+        if (!(secs >= 1 && secs <= 24 * 3600)) return;
+        const label = mm[2] ? mm[2].replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+        startTimer(secs * 1000, label);
+        notes.push('Timer started: ' + (label ? label + ', ' : '') + fmtLength(secs * 1000));
+      }
+    });
+    return notes;
   }
 
   function askGemini(messages) {
@@ -1619,7 +1837,9 @@
         answer: 'This is a **demo** answer. Connect Google in Settings and add a Gemini key to your Apps Script, and I’ll answer for real.',
       }), 600));
     }
-    return api('askGemini', { messages: messages, context: aiContext() }, null, 55000); // Gemini can be slow when busy
+    // the conversation as Gemini wrote it (with its [[…]] instructions), so it knows what it already did
+    const sent = messages.map((x) => ({ role: x.role, text: x.raw || x.text }));
+    return api('askGemini', { messages: sent, context: aiContext() }, null, 55000); // Gemini can be slow when busy
   }
 
   // A little Markdown (bold, italics, code, lists, headings) → safe HTML.
@@ -1656,15 +1876,25 @@
       voices.filter((v) => norm(v.lang) === lang)[0] || voices[0] || null;
     return aiVoice;
   }
-  function speak(text, onEnd) {
-    if (!S.aiSpeak || !window.speechSynthesis) { if (onEnd) onEnd(); return; }
+  // on: { start, end, blocked } — blocked() runs if the iPad won't let the page talk yet (it needs a tap first)
+  function speak(text, on) {
+    on = on || {};
+    if (!S.aiSpeak || !window.speechSynthesis) { if (on.end) on.end(); return; }
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(mdToSpeech(text).slice(0, 2000));
     u.lang = LANG;
     const v = pickVoice();
     if (v) u.voice = v;
-    u.onend = u.onerror = () => { if (onEnd) onEnd(); };
+    let started = false, over = false;
+    const blocked = () => { if (!started && !over && on.blocked) { over = true; on.blocked(); } };
+    u.onstart = () => { started = true; speechUnlocked = true; if (on.start) on.start(); };
+    u.onend = () => { started = true; over = true; if (on.end) on.end(); };
+    u.onerror = (e) => {
+      if (!started && e && /not-allowed/.test(e.error || '')) { blocked(); return; }
+      over = true; if (on.end) on.end();
+    };
     speechSynthesis.speak(u);
+    if (!speechUnlocked && on.blocked) setTimeout(blocked, 2500);
   }
   const stopSpeaking = () => { if (window.speechSynthesis) speechSynthesis.cancel(); };
 
@@ -1678,10 +1908,8 @@
     'Until then, you can use the <a href="' + GEMINI_WEB + '" target="_blank" rel="noopener">Gemini website</a>.';
 
   function openGemini() {
-    // iPadOS only lets a page talk after a tap: say nothing now, inside this tap, so answers can be read aloud later.
-    if (window.speechSynthesis && S.aiSpeak) {
-      try { const hush = new SpeechSynthesisUtterance(' '); hush.volume = 0; speechSynthesis.speak(hush); } catch (e) { /* no speech */ }
-    }
+    // No silent "unlock" utterance here: this tap also turns the mic on, and speaking (even silently) takes over the
+    // iPad's audio for a moment and can cut the mic off. Speech gets unlocked by ordinary taps instead (see onAnyTap).
     if (Date.now() - aiChatAt > 15 * 60e3) aiChat = [];
     let rec = null, closed = false, busy = false;
     const m = openModal(
@@ -1707,7 +1935,8 @@
         '<p class="hint">For example: “What can I make with chicken, rice and broccoli?” or “How long should I boil an egg?”</p></div>';
       html += aiChat.map((x) => (x.role === 'user'
         ? '<div class="ai-msg you">' + esc(x.text) + '</div>'
-        : '<div class="ai-msg gem">' + mdToHtml(x.text) + '</div>')).join('');
+        : '<div class="ai-msg gem">' + mdToHtml(x.text) +
+          (x.done || []).map((n) => '<div class="ai-done">' + icon('tick') + esc(n) + '</div>').join('') + '</div>')).join('');
       if (pending) html += '<div class="ai-msg gem typing" aria-label="Gemini is thinking"><i></i><i></i><i></i></div>';
       if (extra) html += '<div class="ai-msg err">' + extra + '</div>';
       const box = $('#aiChat', m);
@@ -1727,13 +1956,15 @@
       askGemini(aiChat.slice(-12))
         .then((res) => {
           busy = false;
-          const answer = String((res && res.answer) || '').trim() || 'Sorry, I don’t have an answer for that.';
-          aiChat.push({ role: 'model', text: answer });
+          const raw = String((res && res.answer) || '').trim();
+          const got = takeActions(raw);
+          const done = runActions(got.acts); // even if the pop-up was closed meanwhile: it was asked for
+          const answer = got.text || (done.length ? 'Done.' : 'Sorry, I don’t have an answer for that.');
+          aiChat.push({ role: 'model', text: answer, raw: raw || answer, done: done });
           aiChatAt = Date.now();
           if (closed) return;
           render();
-          if (S.aiSpeak && window.speechSynthesis) setStatus('Speaking… tap the speaker to stop.', 'live'); else setStatus('');
-          speak(answer, () => { if (!closed && /^Speaking/.test($('#aiStatus', m).textContent)) setStatus(''); });
+          sayAnswer(answer);
         })
         .catch((err) => {
           busy = false;
@@ -1746,6 +1977,23 @@
             : 'Gemini didn’t answer: ' + esc(msg) + '. Tap the mic or send to try again.');
           setStatus('');
         });
+    }
+
+    const speaking = () => /^Speaking/.test($('#aiStatus', m).textContent);
+    function sayAnswer(answer) {
+      if (S.aiSpeak && window.speechSynthesis) setStatus('Speaking… tap the speaker to stop.', 'live'); else setStatus('');
+      speak(answer, {
+        start: () => { if (!closed && !speaking()) setStatus('Speaking… tap the speaker to stop.', 'live'); },
+        end: () => { if (!closed && speaking()) setStatus(''); },
+        // the iPad hasn't been tapped since the page loaded (other than the mic), so it can't talk yet
+        blocked: () => {
+          if (closed) return;
+          const el = $('#aiStatus', m);
+          el.className = 'ai-status';
+          el.innerHTML = '<button type="button" class="link-btn" id="aiHear">' + icon('volume') + 'Tap to hear the answer</button>';
+          $('#aiHear', m).addEventListener('click', () => sayAnswer(answer));
+        },
+      });
     }
 
     function listen() {
@@ -1806,6 +2054,25 @@
     listen(); // voice first: start listening straight away (we're still inside the tap that opened this)
   }
 
+  /* ──────────────────────────── speech unlock ──────────────────────────── */
+
+  // iPadOS only lets a page talk after a tap. Saying nothing (silently) once, inside a tap, unlocks it for later
+  // answers and timer alarms. That's done on ordinary taps — never on one that turns a microphone on.
+  let speechUnlocked = false;
+  function unlockSpeech() {
+    if (speechUnlocked || !window.speechSynthesis) return;
+    speechUnlocked = true;
+    try { const hush = new SpeechSynthesisUtterance(' '); hush.volume = 0; speechSynthesis.speak(hush); } catch (e) { /* no speech */ }
+  }
+  const MIC_TAPS = '#aiBtn, #aiMic, #micBtn';
+  function onAnyTap(e) {
+    const t = e.target;
+    if (t && t.closest && t.closest(MIC_TAPS)) return;
+    unlockSpeech();
+    // a timer started by Gemini, or restored after a reload, can only beep once the iPad has been touched
+    if (timers.length && (!audioCtx || audioCtx.state === 'suspended')) unlockAudio();
+  }
+
   /* ──────────────────────────── kitchen timers ──────────────────────────── */
 
   // Each timer: { id, label, total (ms), end (time it rings; null while paused), left (ms left while paused), done }
@@ -1833,9 +2100,7 @@
       audioCtx = audioCtx || new AC();
       if (audioCtx.state === 'suspended') audioCtx.resume();
     } catch (e) { /* no sound available */ }
-    if (window.speechSynthesis) {
-      try { const hush = new SpeechSynthesisUtterance(' '); hush.volume = 0; speechSynthesis.speak(hush); } catch (e) { /* no speech */ }
-    }
+    unlockSpeech();
   }
   function beep() {
     if (!audioCtx) return;
@@ -2103,7 +2368,9 @@
         <fieldset>
           <legend>Ask Gemini</legend>
           <label class="check-field"><input type="checkbox" id="sAiSpeak" ${S.aiSpeak ? 'checked' : ''}> Read Gemini’s answers aloud</label>
-          <p class="hint">Gemini answers through your Apps Script, using a free Gemini API key saved there as <b>GEMINI_API_KEY</b> (see README → “Ask Gemini”).</p>
+          <label class="check-field"><input type="checkbox" id="sAiShare" ${S.aiShare ? 'checked' : ''}> Share dashboard info with Gemini</label>
+          <p class="hint">With this on, each question also sends a short summary of the dashboard (upcoming events, open tasks, the grocery list, this week’s lunches, messages and the weather), so you can ask things like “What’s on tomorrow?” or “Do we need eggs?”. It goes to Google the same way your question does. On Google’s free Gemini plan, Google may use conversations to improve its products.</p>
+          <p class="hint">Gemini can also add things to the grocery list and start kitchen timers when you ask it to. It answers through your Apps Script, using a free Gemini API key saved there as <b>GEMINI_API_KEY</b> (see README → “Ask Gemini”).</p>
         </fieldset>
 
         <fieldset>
@@ -2174,37 +2441,63 @@
     const listOptions = (lists, current) => lists.map((l) =>
       '<option value="' + esc(l.id) + '"' + (l.id === current ? ' selected' : '') + '>' + esc(l.name) + '</option>').join('');
 
-    const token = {};
-    m._settingsToken = token;
-    Backend.listChoices()
-      .then((r) => {
-        if (m._settingsToken !== token) return;
-        calPick.items = r.calendars;
-        calPick.render();
-        taskPick.items = r.taskLists;
-        const exists = (id) => r.taskLists.some((l) => l.id === id);
-        if (grocChoice && !exists(grocChoice)) grocChoice = ''; // that list was deleted
-        if (msgChoice && !exists(msgChoice)) msgChoice = '';
-        grocSel.innerHTML = listOptions(r.taskLists, grocChoice || r.groceryListId);
-        if (r.messageListId) msgSel.innerHTML = listOptions(r.taskLists, msgChoice || r.messageListId);
-        else { // an Apps Script from before Messages existed
+    // Loads the calendars and task lists to choose from: for the saved connection when Settings opens,
+    // and again for a new web app URL / key once "Test connection" succeeds.
+    let picksFor = S.apiUrl; // the connection (Google account) the ticked calendars and lists belong to
+    let choicesFor = null;   // { apiUrl, apiKey } the lists below were loaded for; null = not loaded
+    let loads = 0;
+    function loadChoices(cfg) {
+      const token = {};
+      m._settingsToken = token;
+      if (loads++) { // reloading: show "Loading…" again
+        calPick.items = null;
+        taskPick.items = null;
+        $('#sCals', m).innerHTML = '<span class="hint">Loading your calendars…</span>';
+        $('#sTaskLists', m).innerHTML = '<span class="hint">Loading your task lists…</span>';
+        $('#sCalsReset', m).classList.remove('hidden');
+        $('#sTasksReset', m).classList.remove('hidden');
+        [grocSel, msgSel].forEach((sel) => { sel.disabled = false; sel.innerHTML = '<option value="">Loading…</option>'; });
+      }
+      Backend.listChoices(cfg)
+        .then((r) => {
+          if (m._settingsToken !== token) return;
+          if (cfg.apiUrl !== picksFor) { // another Google account: its own calendars and lists
+            calPick.choice = null;
+            taskPick.choice = null;
+            grocChoice = '';
+            msgChoice = '';
+            picksFor = cfg.apiUrl;
+          }
+          choicesFor = { apiUrl: cfg.apiUrl, apiKey: cfg.apiKey };
+          calPick.items = r.calendars;
+          calPick.render();
+          taskPick.items = r.taskLists;
+          const exists = (id) => r.taskLists.some((l) => l.id === id);
+          if (grocChoice && !exists(grocChoice)) grocChoice = ''; // that list was deleted
+          if (msgChoice && !exists(msgChoice)) msgChoice = '';
+          grocSel.innerHTML = listOptions(r.taskLists, grocChoice || r.groceryListId);
+          if (r.messageListId) msgSel.innerHTML = listOptions(r.taskLists, msgChoice || r.messageListId);
+          else { // an Apps Script from before Messages existed
+            msgSel.innerHTML = '<option value="">Messages (update the Apps Script to use)</option>';
+            msgSel.disabled = true;
+          }
+          markGroceryList();
+        })
+        .catch((err) => {
+          if (m._settingsToken !== token) return;
+          const msg = /Unknown action/.test(err.message)
+            ? 'To choose here, update your Apps Script to the newest Code.gs and deploy a new version (see README).'
+            : 'Couldn’t load your lists: ' + err.message;
+          calPick.fail(msg);
+          taskPick.fail(msg);
+          grocSel.innerHTML = '<option value="">Groceries (update the Apps Script to choose)</option>';
+          grocSel.disabled = true;
           msgSel.innerHTML = '<option value="">Messages (update the Apps Script to use)</option>';
           msgSel.disabled = true;
-        }
-        markGroceryList();
-      })
-      .catch((err) => {
-        if (m._settingsToken !== token) return;
-        const msg = /Unknown action/.test(err.message)
-          ? 'To choose here, update your Apps Script to the newest Code.gs and deploy a new version (see README).'
-          : 'Couldn’t load your lists: ' + err.message;
-        calPick.fail(msg);
-        taskPick.fail(msg);
-        grocSel.innerHTML = '<option value="">Groceries (update the Apps Script to choose)</option>';
-        grocSel.disabled = true;
-        msgSel.innerHTML = '<option value="">Messages (update the Apps Script to use)</option>';
-        msgSel.disabled = true;
-      });
+          choicesFor = null;
+        });
+    }
+    loadChoices(S);
 
     function collect() {
       const grocery = grocSel.disabled ? (S.groceryListId || '') : grocChoice;
@@ -2231,6 +2524,7 @@
         nightStart: val('sNightStart') || '22:00',
         nightEnd: val('sNightEnd') || '06:00',
         aiSpeak: $('#sAiSpeak', m).checked,
+        aiShare: $('#sAiShare', m).checked,
       });
     }
 
@@ -2240,7 +2534,12 @@
       if (!c.apiUrl) { out.textContent = 'Enter the web app URL first.'; return; }
       out.textContent = 'Testing…';
       api('ping', null, c)
-        .then(() => { out.textContent = '✓ Connected'; out.className = 'test-out ok'; })
+        .then(() => {
+          out.textContent = '✓ Connected';
+          out.className = 'test-out ok';
+          // show the calendars and lists of the account just connected (new URL or key)
+          if (!choicesFor || choicesFor.apiUrl !== c.apiUrl || choicesFor.apiKey !== c.apiKey) loadChoices(c);
+        })
         .catch((e) => { out.textContent = '✗ ' + e.message; out.className = 'test-out bad'; });
     });
 
@@ -2319,8 +2618,11 @@
       }
       const before = S;
       S = collect();
-      // Calendar and list IDs belong to one Google account; start fresh if the connection changed.
-      if (S.apiUrl !== before.apiUrl) { S.calendarIds = null; S.taskListIds = null; S.groceryListId = ''; S.messageListId = ''; }
+      // Calendar and list IDs belong to one Google account; start fresh if the connection changed,
+      // unless the choices above were already loaded (after Test connection) for the new one.
+      if (S.apiUrl !== before.apiUrl && picksFor !== S.apiUrl) {
+        S.calendarIds = null; S.taskListIds = null; S.groceryListId = ''; S.messageListId = '';
+      }
       saveSettings();
       closeModal();
       applySettings(before);
@@ -2425,7 +2727,15 @@
 
   function wire() {
     $('#aiBtn').addEventListener('click', openGemini);
-    $('#calMonth').addEventListener('click', openMonthView);
+    $('#calMonth').addEventListener('click', () => openMonthView());
+    $('#calBody').addEventListener('click', (e) => {
+      const el = e.target.closest('[data-ek]');
+      if (el) openEventDetail(findEvent(el.getAttribute('data-ek')));
+    });
+    $('#calBody').addEventListener('keydown', (e) => {
+      const el = (e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-ek]');
+      if (el) { e.preventDefault(); openEventDetail(findEvent(el.getAttribute('data-ek'))); }
+    });
     $('#settingsBtn').addEventListener('click', () => openSettings());
     $('#timerBtn').addEventListener('click', openTimers);
     $('#alarm').addEventListener('click', (e) => {
@@ -2502,28 +2812,38 @@
       if (!weather || !weather.at || Date.now() - weather.at > 10 * 60e3) refreshWeather();
       requestWakeLock();
     });
-    window.addEventListener('resize', fitForecast);
-    window.addEventListener('orientationchange', () => setTimeout(fitForecast, 300));
+    window.addEventListener('resize', () => { fitForecast(); showTodayLunch(); });
+    window.addEventListener('orientationchange', () => setTimeout(() => { fitForecast(); showTodayLunch(); }, 300));
     document.addEventListener('touchend', requestWakeLock, { passive: true });
-    // a timer restored after a reload can only beep once the iPad has been touched again
-    document.addEventListener('touchend', () => { if (timers.length && (!audioCtx || audioCtx.state === 'suspended')) unlockAudio(); }, { passive: true });
     document.addEventListener('click', requestWakeLock);
+    // unlock speech + timer sound on ordinary taps (touchend: iPadOS sends no click for taps on plain text)
+    document.addEventListener('touchend', onAnyTap, { passive: true, capture: true });
+    document.addEventListener('click', onAnyTap, true);
   }
 
   // A wall-mounted iPad never gets reloaded by hand, so look for a newer version on
   // the website now and then and reload when one appears (once per version, so it
   // can't loop if the website is mid-update).
   let lastUpdateCheck = 0;
+  // "1.10+1.10": the app.js and styles.css versions named in a page, so a new version of either one counts.
+  function versionToken(html) {
+    const js = /app\.js\?v=([\w.-]+)/.exec(html), css = /styles\.css\?v=([\w.-]+)/.exec(html);
+    return js ? js[1] + '+' + (css ? css[1] : '') : '';
+  }
+  function runningVersion() {
+    const link = $('link[href*="styles.css"]'), css = link && /[?&]v=([\w.-]+)/.exec(link.getAttribute('href') || '');
+    return APP_VERSION + '+' + (css ? css[1] : '');
+  }
   function checkForUpdate() {
     if (Date.now() - lastUpdateCheck < 5 * 60e3 || !/^https?:/.test(location.protocol)) return;
     lastUpdateCheck = Date.now();
     fetch(location.pathname.replace(/[^/]*$/, '') + 'index.html?_=' + Date.now(), { cache: 'no-store' })
       .then((r) => (r.ok ? r.text() : ''))
       .then((html) => {
-        const m = /app\.js\?v=([\w.-]+)/.exec(html);
-        if (!m || m[1] === APP_VERSION || load('hd.reloadedFor', '') === m[1]) return;
+        const latest = versionToken(html);
+        if (!latest || latest === runningVersion() || load('hd.reloadedFor', '') === latest) return;
         if (modalOpen || timers.length) { lastUpdateCheck = 0; return; } // not mid-edit or mid-timer; retry on the next check
-        save('hd.reloadedFor', m[1]);
+        save('hd.reloadedFor', latest);
         location.reload();
       })
       .catch(() => { /* offline: try again later */ });

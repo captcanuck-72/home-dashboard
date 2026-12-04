@@ -2,11 +2,11 @@
 
 A full-screen family dashboard for an iPad on the wall or kitchen counter:
 
-- **Clock & weather**: the current temperature and "feels like", a rain/snow heads-up for the next 12 hours, and a multi-day forecast. Tap the weather for the full day (hour by hour, high/low, chance and amount of rain or snow, wind and gusts, humidity, UV, sunrise and sunset), or tap a forecast day for that day (Open-Meteo, free, no account)
-- **Calendar**: events merged from all your Google Calendars, colour-coded, with the current event highlighted. The month button opens a month grid; tap any day to see all of its events, and use ‹ › to move between months
+- **Clock & weather**: the current temperature, "feels like" and today's high/low, a rain/snow heads-up for the next 12 hours, and a multi-day forecast. Tap the weather for the full day (hour by hour, high/low, chance and amount of rain or snow, wind and gusts, humidity, UV, sunrise and sunset), or tap a forecast day for that day (Open-Meteo, free, no account)
+- **Calendar**: events merged from all your Google Calendars, colour-coded, with the current event highlighted. Tap an event for its full details (exact times, calendar, full address and notes). The month button opens a month grid; tap any day to see all of its events, and use ‹ › to move between months
 - **Tasks**: the Google Tasks lists you choose (just **Family** by default), sorted by due date. Tap **+** to add one (type or say it, pick the list and an optional due date), and tap a task to check it off (tap again within 2½ seconds to undo)
 - **Groceries**: type, tap the mic, or tap the barcode button and scan a product to add items ("milk, eggs and bread" becomes three items). The list lives in Google Tasks (the **Groceries** list unless you pick another in Settings), so it is also on your phone in the Google Tasks app at the store.
-- **Ask Gemini**: a voice assistant in a pop-up. Tap the button, ask out loud, and the answer appears and is read aloud; follow-up questions keep the conversation going
+- **Ask Gemini**: a voice assistant in a pop-up. Tap the button, ask out loud, and the answer appears and is read aloud; follow-up questions keep the conversation going. It knows what's on the dashboard ("What's on tomorrow?", "Do we need eggs?") and can add to the grocery list or start a timer when you ask
 - **Messages**: a family message board kept in a Google Tasks list called **Messages**. Post from your phone or tap **+** on the iPad, address a message to someone so it gets their coloured name tag, and tap it to clear it.
 - **School lunches**: Monday to Friday lunch orders (titled with your child's name, set in Settings); tap a day to edit, with quick picks for repeat orders
 - **Timers**: tap the timer button (top right) for 5, 10, 15 or 20 minutes, or a custom time with a name. Running timers count down under the clock, and a full-screen alert beeps and says what's done
@@ -114,9 +114,25 @@ Google doesn't allow the Gemini website to be shown inside another page, so the 
 3. Paste in the newest `Code.gs` (if you haven't already) and save. Choose **`testGemini`** in the function menu and click **▶ Run**. Allow the new permission ("Connect to an external service"). The log should show a short hello from Gemini.
 4. **Deploy → Manage deployments → ✏️ → Version: New version → Deploy.**
 
+**What Gemini knows about your dashboard.** With ⚙️ **Settings → Ask Gemini → Share dashboard info with Gemini** ticked (the default), every question also sends a short, plain-text summary of what the dashboard shows:
+
+- the weather now, today's high/low and the next three days
+- calendar events that haven't ended yet in the days the Calendar card shows (title, time, calendar, first line of the location; not event notes)
+- open tasks with their due dates, the grocery list, this week's lunch orders and the message board
+
+So you can ask "What's on tomorrow?", "When is soccer?", "Do we need eggs?" or "What's Sam having for lunch Thursday?". Gemini can only read this summary; it can't change your calendar, tasks or messages. Untick the box to send just your question, the date, time, your town and your units.
+
+**Gemini can do two things for you**, when you ask (or say yes when it offers):
+
+- **Add to the grocery list**: "Add eggs and butter to the grocery list", or "What can I make with chicken and rice? … Yes, add what I'm missing."
+- **Start a kitchen timer**: "Set a 12-minute timer for the pasta."
+
+What it did shows under its answer in green (for example "✓ Timer started: Pasta, 12 min"), and the item or timer appears on the dashboard as usual, so you can check it off or cancel it there.
+
 Good to know:
-- The key stays in your Apps Script, never on the iPad or on GitHub. The dashboard sends your questions plus the date, time, your town and your units, so answers like "is it a good day for a walk?" make sense.
-- Google's free tier has daily limits that are generous for a family. Google's terms let it use free-tier conversations to improve its products, so don't share anything private with it.
+- The key stays in your Apps Script, never on the iPad or on GitHub.
+- The summary goes to Google the same way your question does. Google's free tier has daily limits that are generous for a family, and Google's terms let it use free-tier conversations to improve its products. If that matters to you, untick **Share dashboard info with Gemini**, and don't put anything private in calendar titles, tasks or messages.
+- The first time after the dashboard reloads (it does so every night), iPadOS only lets a page talk after it's been tapped. If **Ask Gemini** is the very first thing you tap, the answer shows **Tap to hear the answer**; after that it reads answers aloud on its own. (The dashboard avoids "unlocking" speech in the same tap that turns the mic on, because that can cut the mic off.)
 - If the mic button says it isn't allowed (some iPadOS versions block it in Home Screen apps), tap the text box and use the 🎤 on the keyboard instead.
 - **Open the Gemini website** at the bottom of the pop-up still opens the full Gemini site if you need it.
 
@@ -124,6 +140,7 @@ Good to know:
 
 Tap the **timer button** (top right, between the sync status and ⚙️) to open Timers.
 
+- Or just ask Gemini: "Set a 10-minute timer for the eggs."
 - Tap **5**, **10**, **15** or **20 min** to start one straight away, or enter minutes and seconds under **Custom** and tap **Start**. Type a **Name** first (for example "Pasta") to label it; otherwise it's called "10-minute timer" and so on.
 - The soonest timer counts down under the clock, with "+2" when more are running. Tap it to see them all, add a minute, pause or cancel.
 - When a timer finishes, a full-screen alert shows its name, beeps every second or so (for up to 3 minutes), and says "Pasta is done." Tap **Stop**, or **+1 minute** to keep going. It also wakes the night clock.
@@ -143,6 +160,7 @@ The Messages card shows the open tasks in a Google Tasks list called **Messages*
 ## Privacy & security
 
 - Your Google data never passes through anyone else's server. The iPad talks directly to *your* Apps Script, which runs as *you*.
+- The exception is Ask Gemini: your question (and, if **Share dashboard info with Gemini** is ticked, a summary of the dashboard) goes from your Apps Script to Google's Gemini API. See "Ask Gemini" above.
 - The web app URL plus the key give access to your calendar titles, tasks and lists, so treat the setup link like a password. If it leaks, run **`resetKey`** in Apps Script and enter the new key on the iPad.
 
 ## Troubleshooting
@@ -151,7 +169,9 @@ The Messages card shows the open tasks in a Google Tasks list called **Messages*
 |---|---|
 | "Google sent back a web page instead of data" | Redeploy with **Who has access: Anyone** and use the URL ending in `/exec`. |
 | "Wrong dashboard key" | Re-copy the key from the `setup()` log (or run `setup` again; it prints the same key). |
-| Status pill is amber | One section failed (for example, the Tasks API wasn't added). Tap the pill to see which. |
+| What's the cloud next to the timer button? | The sync status: a green cloud with ✓ and the time of the last sync with Google (tap to sync now). Amber: one section failed (for example, the Tasks API wasn't added); tap it to see which. Red with a slash: "Offline", Google can't be reached. |
+| Event details have no notes | Paste the newest `Code.gs` and deploy a new version: older scripts don't send event notes. |
+| Gemini doesn't know what's on the calendar | Tick ⚙️ Settings → Ask Gemini → **Share dashboard info with Gemini**, and update to the newest `Code.gs` (older scripts cut the summary short). |
 | A calendar is missing | Tick it in ⚙️ Settings → Calendars on the dashboard. If it isn't listed there, check `EXCLUDE_CALENDARS` in `Code.gs`. |
 | Settings says to update the Apps Script | Paste the newest `Code.gs` and deploy a new version (see "Updating `Code.gs` later"). |
 | Tasks card is missing some lists | By default it shows only **Family**. Tick more lists in ⚙️ Settings → Tasks. |

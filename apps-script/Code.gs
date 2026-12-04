@@ -283,6 +283,24 @@ function pickableCalendars_() {
     });
 }
 
+/** Event notes can be HTML (links, bold, lists): turn them into plain text of at most max characters. */
+function plainText_(html, max) {
+  let s = String(html || '');
+  if (!s) return '';
+  s = s.replace(/\r/g, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|ul|ol|h[1-6])>|<(ul|ol)\b[^>]*>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, function (m, href, text) {
+      const t = text.replace(/<[^>]+>/g, '').trim();
+      return t && t !== href ? t + ' (' + href + ')' : href;
+    })
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    .replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return s.length > max ? s.slice(0, max - 1).trim() + '…' : s;
+}
+
 function getEvents_(from, to, calendarIds) {
   const start = from ? new Date(from) : startOfToday_();
   const end = to ? new Date(to) : new Date(start.getTime() + 7 * 864e5);
@@ -305,7 +323,7 @@ function getEvents_(from, to, calendarIds) {
           orderBy: 'startTime',
           maxResults: 250,
           pageToken: pageToken,
-          fields: 'nextPageToken,items(id,iCalUID,status,summary,location,start,end,attendees(self,responseStatus))',
+          fields: 'nextPageToken,items(id,iCalUID,status,summary,location,description,htmlLink,start,end,attendees(self,responseStatus))',
         });
         (res.items || []).forEach(function (ev) {
           if (ev.status === 'cancelled' || !ev.start) return;
@@ -328,6 +346,8 @@ function getEvents_(from, to, calendarIds) {
             end: endStr,
             allDay: !ev.start.dateTime,
             location: ev.location || '',
+            description: plainText_(ev.description, 2000), // shown when an event is tapped
+            htmlLink: ev.htmlLink || '',
             calendar: cal.name,
             color: cal.color,
           };
@@ -611,7 +631,8 @@ function askGemini_(messages, context) {
   if (!contents.length || contents[contents.length - 1].role !== 'user') throw new Error('Nothing to ask');
 
   const payload = JSON.stringify({
-    systemInstruction: { parts: [{ text: GEMINI_STYLE_ + (context ? ' ' + String(context).slice(0, 500) : '') }] },
+    // context: today's date, units and (if Settings allows) a summary of the dashboard: events, tasks, groceries…
+    systemInstruction: { parts: [{ text: GEMINI_STYLE_ + (context ? ' ' + String(context).slice(0, 9000) : '') }] },
     contents: contents,
   });
   const models = [CONFIG.GEMINI_MODEL].concat(CONFIG.GEMINI_BACKUP_MODELS || [])

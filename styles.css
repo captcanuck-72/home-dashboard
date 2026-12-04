@@ -105,7 +105,8 @@ svg.ic.big { width: 2.6rem; height: 2.6rem; stroke-width: 1.5; }
     max(var(--gap), env(safe-area-inset-bottom))
     max(var(--gap), env(safe-area-inset-left));
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
+  /* the bottom row (Groceries + Lunches) gets a bit more: both have an entry row / week bar above their list */
+  grid-template-rows: auto minmax(0, 0.86fr) minmax(0, 1.14fr);
   grid-template-areas:
     "top top     top"
     "cal tasks   msg"
@@ -166,9 +167,9 @@ svg.ic.big { width: 2.6rem; height: 2.6rem; stroke-width: 1.5; }
 .actions-row .icon-btn { width: 2.3rem; height: 2.3rem; }
 #timerBtn.active { color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .status {
-  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: .3rem;
   font-size: .8rem; font-weight: 600; color: var(--muted); white-space: nowrap;
-  height: 2.3rem; padding: 0 .6rem; border-radius: 999px; background: var(--card); box-shadow: var(--shadow);
+  height: 2.3rem; padding: 0 .5rem; border-radius: 999px; background: var(--card); box-shadow: var(--shadow);
 }
 .dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--faint); display: inline-block; flex: none; }
 .dot.ok { background: var(--good); }
@@ -176,6 +177,12 @@ svg.ic.big { width: 2.6rem; height: 2.6rem; stroke-width: 1.5; }
 .dot.bad { background: var(--bad); }
 .dot.busy { background: var(--accent); animation: blink 1s infinite alternate; }
 @keyframes blink { to { opacity: .25; } }
+/* the sync status: a cloud (✓ synced, slashed = offline) and the time of the last sync */
+.status svg.ic { width: 1.05rem; height: 1.05rem; flex: none; stroke-width: 2; }
+.status .st-ok { color: var(--good); }
+.status .st-warn { color: var(--warn); }
+.status .st-bad { color: var(--bad); }
+.status .st-busy { color: var(--accent); animation: blink 1s infinite alternate; }
 .icon-btn {
   width: 2.4rem; height: 2.4rem; border-radius: 50%; flex: none;
   display: grid; place-items: center; background: var(--card); color: var(--muted); box-shadow: var(--shadow);
@@ -229,8 +236,12 @@ svg.ic.big { width: 2.6rem; height: 2.6rem; stroke-width: 1.5; }
 .wx-now { display: flex; align-items: center; gap: .7rem; flex: none; text-align: left; border-radius: 16px; transition: transform .12s; }
 .wx-now > .wx-icon { width: 3.9rem; height: 3.9rem; flex: none; }
 .wx-temp { font-size: 3.4rem; font-weight: 300; line-height: 1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
-.wx-text { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; }
+.wx-text { display: flex; flex-direction: column; align-items: flex-start; gap: .22rem; }
 .wx-feels { font-size: 1rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+/* width 0 + min-width 100%: only as wide as "Feels …" (or the tag) already makes this column; JS picks a shorter form if needed */
+.wx-today { width: 0; min-width: 100%; overflow: hidden; font-size: .8rem; font-weight: 600; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wx-today b { color: var(--muted); font-weight: 700; }
+.wx-today.free { width: auto; min-width: 0; }
 .wx-tag { font-size: .75rem; font-weight: 750; color: var(--rain); background: rgba(90, 169, 255, .13); padding: .12rem .55rem; border-radius: 999px; white-space: nowrap; }
 .wx-tag.bad { color: var(--bad); background: rgba(255, 107, 107, .12); }
 .wx-tag.muted { color: var(--muted); background: var(--card-2); }
@@ -334,6 +345,24 @@ svg.ic.big { width: 2.6rem; height: 2.6rem; stroke-width: 1.5; }
   color: var(--bg); background: var(--c, var(--accent)); border-radius: 5px; padding: .08rem .3rem; margin-right: .35rem; vertical-align: .08rem;
 }
 .ev-empty { color: var(--faint); font-size: .92rem; padding: .1rem 0 .2rem; }
+.ev[data-ek] { cursor: pointer; transition: transform .12s; -webkit-tap-highlight-color: transparent; }
+.ev[data-ek]:active { transform: scale(.98); }
+
+/* ───────── event details ───────── */
+.modal.modal-event { max-width: 34rem; }
+.evd-head { align-items: flex-start; }
+.evd-bar { flex: none; width: .32rem; align-self: stretch; min-height: 1.9rem; border-radius: 9px; background: var(--c, var(--accent)); }
+.modal-head h2.evd-title { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.25; padding-top: .3rem; }
+.evd { display: flex; flex-direction: column; gap: 1rem; }
+.evd-row { display: flex; gap: .85rem; align-items: flex-start; }
+.evd-row > svg.ic { flex: none; width: 1.25rem; height: 1.25rem; color: var(--muted); margin-top: .1rem; }
+.evd-swatch { flex: none; width: .8rem; height: .8rem; border-radius: 50%; margin: .3rem .22rem 0; }
+.evd-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .2rem; font-size: 1.02rem; line-height: 1.4; }
+.evd-text b { font-weight: 700; }
+.evd-text b + span { color: var(--muted); font-size: .95rem; }
+.evd-text em { font-style: normal; font-weight: 700; color: var(--tint); }
+.evd-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.evd-notes { max-height: 38vh; overflow-y: auto; -webkit-overflow-scrolling: touch; color: var(--muted); }
 
 /* ───────── tasks ───────── */
 .list { list-style: none; margin: 0; padding: 0; }
@@ -414,9 +443,9 @@ svg.ic.big { width: 2.6rem; height: 2.6rem; stroke-width: 1.5; }
 .lunch-week b { color: var(--text); font-weight: 700; }
 .ld-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .3rem; height: 100%; }
 .ld {
-  flex: 1 1 0; min-height: 1.95rem;
+  flex: 1 1 0; min-height: 1.65rem;
   display: flex; align-items: center; gap: .8rem;
-  padding: .3rem .75rem; border-radius: 12px; background: var(--card-2); cursor: pointer;
+  padding: .24rem .75rem; border-radius: 12px; background: var(--card-2); cursor: pointer;
 }
 .ld-day { flex: none; width: 3.6rem; display: flex; align-items: baseline; gap: .35rem; }
 .ld-dow { font-size: .72rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); width: 2rem; }
@@ -640,6 +669,10 @@ svg.alarm-ic { width: 4.5rem; height: 4.5rem; stroke-width: 1.8; margin: 0 auto 
 .ai-msg.typing i:nth-child(3) { animation-delay: .6s; }
 .ai-status { flex: none; min-height: 1.3em; margin: .2rem 0 .55rem; font-size: .9rem; font-weight: 650; color: var(--muted); }
 .ai-status.live { color: var(--accent); }
+.ai-status .link-btn { display: inline-flex; align-items: center; gap: .4rem; font-size: .95rem; font-weight: 700; color: var(--accent); text-decoration: none; }
+.ai-status .link-btn svg.ic { width: 1.1rem; height: 1.1rem; }
+.ai-done { display: flex; align-items: center; gap: .4rem; margin-top: .5rem; font-size: .9rem; font-weight: 650; color: var(--good); }
+.ai-done svg.ic { width: 1rem; height: 1rem; flex: none; }
 .ai-status.bad { color: var(--bad); }
 .ai-ask { flex: none; display: flex; align-items: center; gap: .6rem; }
 .ai-ask input {
@@ -736,5 +769,6 @@ svg.alarm-ic { width: 4.5rem; height: 4.5rem; stroke-width: 1.8; margin: 0 auto 
   .card-body { -webkit-mask-image: none; mask-image: none; }
   .cal .card-body { max-height: 65vh; }
   .ld-list { height: auto; }
+  .ld { min-height: 2.4rem; }
   .grid2, .grid3 { grid-template-columns: minmax(0, 1fr); }
 }
