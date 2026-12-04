@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>Home</title>
-  <link rel="stylesheet" href="styles.css?v=1.10">
+  <link rel="stylesheet" href="styles.css?v=1.11">
 </head>
 <body>
   <main class="dash" id="dash">
@@ -47,6 +47,8 @@
       <div class="card-body" id="calBody"></div>
     </section>
 
+    <!-- landscape: Tasks over Groceries (0.86 : 1.14) -->
+    <div class="col col-mid">
     <section class="card tasks" aria-label="Tasks">
       <div class="card-head">
         <h2 class="card-title"><span data-icon="check"></span>Tasks</h2>
@@ -71,6 +73,10 @@
       </form>
       <div class="card-body" id="groceryBody"></div>
     </section>
+    </div>
+
+    <!-- landscape: Messages gets whatever Lunches (5 rows) doesn't need -->
+    <div class="col col-side">
 
     <section class="card msg-card" aria-label="Messages">
       <div class="card-head">
@@ -98,6 +104,7 @@
       </div>
       <div class="card-body" id="lunchBody"></div>
     </section>
+    </div>
   </main>
 
   <div class="night" id="night" aria-hidden="true">
@@ -111,6 +118,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Bump ?v= (and APP_VERSION in app.js) on every release so iPads fetch the new files. -->
-  <script src="app.js?v=1.10"></script>
+  <script src="app.js?v=1.11"></script>
 </body>
 </html>

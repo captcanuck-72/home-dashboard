@@ -105,13 +105,18 @@ svg.ic.big { width: 2.6rem; height: 2.6rem; stroke-width: 1.5; }
     max(var(--gap), env(safe-area-inset-bottom))
     max(var(--gap), env(safe-area-inset-left));
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
-  /* the bottom row (Groceries + Lunches) gets a bit more: both have an entry row / week bar above their list */
-  grid-template-rows: auto minmax(0, 0.86fr) minmax(0, 1.14fr);
+  grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas:
-    "top top     top"
-    "cal tasks   msg"
-    "cal grocery lunch";
+    "top top top"
+    "cal mid side";
 }
+/* Landscape: the two right-hand columns split independently.
+   Middle: Tasks over Groceries, 0.86 : 1.14 (Groceries has the entry row above its list).
+   Right: Lunches takes just what its 5 rows need; Messages gets the rest. */
+.col { display: grid; gap: var(--gap); min-width: 0; min-height: 0; }
+.col-mid { grid-area: mid; grid-template-rows: minmax(0, .86fr) minmax(0, 1.14fr); grid-template-areas: "tasks" "grocery"; }
+.col-side { grid-area: side; grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "msg" "lunch"; }
+.col-side > .lunch .card-body { -webkit-mask-image: none; mask-image: none; padding-bottom: .1rem; } /* sized to fit: nothing to fade */
 .top {
   grid-area: top;
   display: grid;
@@ -748,6 +753,7 @@ svg.alarm-ic { width: 4.5rem; height: 4.5rem; stroke-width: 1.8; margin: 0 auto 
       "msg lunch";
   }
   .top { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "clock actions" "weather weather"; }
+  .col { display: contents; }
 }
 
 /* ───────── phones ───────── */
@@ -760,6 +766,7 @@ svg.alarm-ic { width: 4.5rem; height: 4.5rem; stroke-width: 1.8; margin: 0 auto 
     grid-template-rows: none;
     grid-template-areas: "top" "cal" "msg" "tasks" "grocery" "lunch";
   }
+  .col { display: contents; }
   .top { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "clock actions" "weather weather"; }
   .actions { min-width: 0; }
   .time { font-size: 2.9rem; }
