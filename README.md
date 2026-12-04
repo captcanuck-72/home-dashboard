@@ -80,7 +80,7 @@ The page refreshes Google data every 5 minutes and weather every 15, reloads its
 
 ## Adding groceries by voice
 
-- **Mic button on the dashboard**: tap it and say "milk, eggs and bread". Items are split on commas and "and", but common pairs like "mac and cheese" and "salt and pepper" stay together. If the iPad says the mic isn't allowed (some iPadOS versions block it in Home Screen apps), tap the text box and use the 🎤 key on the keyboard instead.
+- **Mic button on the dashboard**: tap it and say "milk, eggs and bread", then just stop talking. Items are split on commas and "and", but common pairs like "mac and cheese" and "salt and pepper" stay together. On the iPad's Home Screen app this uses Gemini to write down what you said (see "Voice on the iPad" under Ask Gemini), so it needs the Gemini key and the newest `Code.gs`. Without them, tap the text box and use the 🎤 key on the keyboard instead.
 - **"Hey Siri, add groceries"** works from your iPhone, Apple Watch, HomePod or the iPad itself:
   1. Open the **Shortcuts** app → **➕** → add the action **Dictate Text**.
   2. Add **Get Contents of URL**. Paste your Web app URL, tap ▸ to expand it, and set **Method: POST** and **Request Body: JSON** with three text fields:
@@ -132,8 +132,14 @@ What it did shows under its answer in green (for example "✓ Timer started: Pas
 Good to know:
 - The key stays in your Apps Script, never on the iPad or on GitHub.
 - The summary goes to Google the same way your question does. Google's free tier has daily limits that are generous for a family, and Google's terms let it use free-tier conversations to improve its products. If that matters to you, untick **Share dashboard info with Gemini**, and don't put anything private in calendar titles, tasks or messages.
-- The first time after the dashboard reloads (it does so every night), iPadOS only lets a page talk after it's been tapped. If **Ask Gemini** is the very first thing you tap, the answer shows **Tap to hear the answer**; after that it reads answers aloud on its own. (The dashboard avoids "unlocking" speech in the same tap that turns the mic on, because that can cut the mic off.)
-- If the mic button says it isn't allowed (some iPadOS versions block it in Home Screen apps), tap the text box and use the 🎤 on the keyboard instead.
+- The first time after the dashboard reloads (it does so every night), iPadOS only lets a page talk after it's been tapped. If **Ask Gemini** is the very first thing you tap, the answer shows **Tap to hear the answer**; after that it reads answers aloud on its own. (The dashboard avoids "unlocking" speech in the same tap that turns the mic on, because that can cut the mic off. Tapping the mic to stop recording does unlock it.)
+
+**Voice on the iPad.** iPadOS doesn't let Home Screen web apps use Safari's speech recognition. That's why older versions said the mic "isn't available". So the dashboard records your question with the microphone, which Home Screen apps *are* allowed to use, and sends the recording through your Apps Script to Gemini. Gemini works out what you said, which shows in the chat as your question, and answers it. The grocery, task and message mic buttons work the same way, with Gemini just writing down what you said.
+- Paste the newest `Code.gs` and deploy a new version (steps 3–4 above). With an older script, the pop-up asks you to.
+- The first time (and sometimes after the iPad restarts), iPadOS asks to use the microphone: tap **Allow**. If you tapped **Don't Allow**, turn it back on in the iPad's **Settings → Safari → Microphone** (on newer iPadOS: **Settings → Apps → Safari → Microphone**), then close and reopen the dashboard.
+- The mic button turns red and grows a little as you talk. It stops by itself about 1½ seconds after you stop talking, or tap it to stop sooner.
+- The dashboard doesn't keep the recording. It goes to Google the same way a typed question does (see the note about Google's free tier above). The mic turns off as soon as you stop talking.
+- In Safari (not the Home Screen app), the dashboard still uses Safari's own speech recognition if Siri & Dictation are on, and switches to recording if Safari refuses.
 - **Open the Gemini website** at the bottom of the pop-up still opens the full Gemini site if you need it.
 
 ## Timers
@@ -160,7 +166,7 @@ The Messages card shows the open tasks in a Google Tasks list called **Messages*
 ## Privacy & security
 
 - Your Google data never passes through anyone else's server. The iPad talks directly to *your* Apps Script, which runs as *you*.
-- The exception is Ask Gemini: your question (and, if **Share dashboard info with Gemini** is ticked, a summary of the dashboard) goes from your Apps Script to Google's Gemini API. See "Ask Gemini" above.
+- The exception is Ask Gemini: your question (and, if **Share dashboard info with Gemini** is ticked, a summary of the dashboard) goes from your Apps Script to Google's Gemini API. On the iPad that includes the recording of a spoken question, and of anything said to the grocery, task or message mic buttons. See "Ask Gemini" above.
 - The web app URL plus the key give access to your calendar titles, tasks and lists, so treat the setup link like a password. If it leaks, run **`resetKey`** in Apps Script and enter the new key on the iPad.
 
 ## Troubleshooting
@@ -178,5 +184,8 @@ The Messages card shows the open tasks in a Google Tasks list called **Messages*
 | Settings looks different from this guide | The iPad is running an older copy: tap ⚙️ → **Reload dashboard**, and check the version at the bottom of Settings. |
 | Weather says "Sample" | Set your town in Settings → Weather. |
 | Gemini says it isn't connected | Follow the steps under "Ask Gemini" above. |
+| The mic says "The microphone is blocked" | iPad **Settings → Safari → Microphone** (on newer iPadOS: **Settings → Apps → Safari → Microphone**): set it to **Ask** or **Allow**, then close and reopen the dashboard. |
+| Gemini pop-up says to paste the newest `Code.gs` to talk from the Home Screen app | Your Apps Script is older than the voice recording support: paste the newest `Code.gs` and deploy a new version. |
+| The mic button says "Tap the mic to talk" | iPadOS didn't let the recording start on its own. Tap the mic once more. |
 | Adding a task says to update the Apps Script | Paste the newest `Code.gs` and deploy a new version (see "Updating `Code.gs` later"). |
 | Messages card says to update the Apps Script | Paste the newest `Code.gs` and deploy a new version (see "Updating `Code.gs` later"). |

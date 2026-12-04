@@ -691,6 +691,15 @@ svg.alarm-ic { width: 4.5rem; height: 4.5rem; stroke-width: 1.8; margin: 0 auto 
 }
 .ai-mic .ic { width: 1.55rem; height: 1.55rem; }
 .ai-mic.listening { background: var(--bad); box-shadow: none; animation: pulse 1.2s infinite; }
+/* while recording, the mic grows a little with your voice (--lvl is 0…1, set as you talk) */
+.ai-mic, .round-btn.mic { transition: transform .08s; }
+.ai-mic.listening, .round-btn.mic.listening { transform: scale(calc(1 + var(--lvl, 0) * .14)); }
+.ai-msg.you.voice { display: flex; align-items: flex-start; gap: .45rem; }
+.ai-msg.voice > svg.ic { flex: none; width: 1rem; height: 1rem; margin-top: .25rem; opacity: .7; }
+.ai-heard { display: inline-flex; align-items: center; gap: .28rem; height: 1.45em; }
+.ai-heard i { width: .42rem; height: .42rem; border-radius: 50%; background: currentColor; opacity: .75; animation: blink .9s infinite alternate; }
+.ai-heard i:nth-child(2) { animation-delay: .3s; }
+.ai-heard i:nth-child(3) { animation-delay: .6s; }
 .ai-foot { flex: none; display: flex; justify-content: space-between; align-items: center; gap: .8rem; margin-top: .75rem; font-size: .85rem; }
 .ai-foot a { display: inline-flex; align-items: center; gap: .35rem; font-weight: 600; color: var(--muted); }
 .ai-foot .ic { width: .9rem; height: .9rem; }

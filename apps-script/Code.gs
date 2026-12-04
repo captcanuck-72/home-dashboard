@@ -187,8 +187,13 @@ function route_(action, p) {
       return { messages: getMessages_(p.messageList) };
 
     case 'askGemini':
-      // The dashboard's voice assistant: { messages: [{ role: 'user'|'model', text }], context }
-      return { answer: askGemini_(p.messages, p.context) };
+      // The dashboard's voice assistant: { messages: [{ role: 'user'|'model', text }], context, audio? }
+      // With audio (a spoken question recorded on the iPad), the reply also says what Gemini heard.
+      return p.audio ? askGeminiAudio_(p.messages, p.context, p.audio) : { answer: askGemini_(p.messages, p.context) };
+
+    case 'transcribe':
+      // Voice typing for the grocery, task and message boxes: { audio, lang } → { text }
+      return { text: transcribe_(p.audio, p.lang) };
 
     case 'setLunches':
       setLunches_(p.lunches || {});
@@ -619,22 +624,97 @@ const GEMINI_STYLE_ =
  * The API key lives in the script property GEMINI_API_KEY, so it never reaches the iPad or GitHub.
  */
 function askGemini_(messages, context) {
-  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
-  if (!key) throw new Error('GEMINI_KEY_MISSING'); // the dashboard shows the setup steps
+  const contents = geminiHistory_(messages);
+  if (!contents.length || contents[contents.length - 1].role !== 'user') throw new Error('Nothing to ask');
+  const out = geminiGenerate_({ systemInstruction: geminiSystem_(context), contents: contents });
+  if (out.text) return out.text;
+  if (out.blocked) return 'Sorry, I can\'t help with that one.';
+  throw new Error('Gemini sent back an empty answer. Try asking again.');
+}
 
-  const contents = (Array.isArray(messages) ? messages : [])
+/**
+ * A spoken question. iPads can't use Safari's speech recognition in a Home Screen web app, so the dashboard
+ * records the question and Gemini listens to it: it returns what it heard (shown in the chat) and its answer.
+ */
+function askGeminiAudio_(messages, context, audio) {
+  const contents = geminiHistory_(messages); // the conversation before this question
+  contents.push({ role: 'user', parts: [
+    { text: 'My question is in this recording. Reply in JSON: "heard" is exactly what I said, word for word ' +
+      '(empty if there are no clear words), and "answer" is your reply to it, following all your usual instructions.' },
+    audioPart_(audio),
+  ] });
+  const out = geminiGenerate_({
+    systemInstruction: geminiSystem_(context),
+    contents: contents,
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: { heard: { type: 'STRING' }, answer: { type: 'STRING' } },
+        required: ['heard', 'answer'],
+        propertyOrdering: ['heard', 'answer'],
+      },
+    },
+  });
+  if (!out.text) {
+    if (out.blocked) return { heard: '', answer: 'Sorry, I can\'t help with that one.' };
+    throw new Error('Gemini sent back an empty answer. Try asking again.');
+  }
+  let j = null;
+  try { j = JSON.parse(out.text); } catch (err) { j = null; }
+  if (!j || typeof j !== 'object') return { heard: '', answer: out.text }; // not JSON after all: it's all answer
+  return { heard: String(j.heard || '').trim(), answer: String(j.answer || '').trim() };
+}
+
+/** Voice typing: the words in a short recording, or '' if nothing clear was said. */
+function transcribe_(audio, lang) {
+  const language = String(lang || '').replace(/[^A-Za-z-]/g, '').slice(0, 12);
+  const out = geminiGenerate_({
+    contents: [{ role: 'user', parts: [
+      { text: 'Write down exactly what is said in this recording' + (language ? ' (probably in ' + language + ')' : '') +
+        '. Reply with only those words and normal punctuation: no quotes, labels or notes. ' +
+        'If nothing clear is said, reply with just a hyphen.' },
+      audioPart_(audio),
+    ] }],
+    generationConfig: { temperature: 0 },
+  });
+  const text = out.text.replace(/^["“]+|["”]+$/g, '').trim();
+  return /^[-–—.\s]*$/.test(text) ? '' : text;
+}
+
+function geminiSystem_(context) {
+  // context: today's date, units and (if Settings allows) a summary of the dashboard: events, tasks, groceries…
+  return { parts: [{ text: GEMINI_STYLE_ + (context ? ' ' + String(context).slice(0, 9000) : '') }] };
+}
+
+/** The chat so far ([{ role, text }], newest last) in Gemini's format. */
+function geminiHistory_(messages) {
+  return (Array.isArray(messages) ? messages : [])
     .slice(-12)
     .map(function (m) {
       return { role: m && m.role === 'model' ? 'model' : 'user', parts: [{ text: String((m && m.text) || '').slice(0, 4000) }] };
     })
     .filter(function (c) { return c.parts[0].text.trim(); });
-  if (!contents.length || contents[contents.length - 1].role !== 'user') throw new Error('Nothing to ask');
+}
 
-  const payload = JSON.stringify({
-    // context: today's date, units and (if Settings allows) a summary of the dashboard: events, tasks, groceries…
-    systemInstruction: { parts: [{ text: GEMINI_STYLE_ + (context ? ' ' + String(context).slice(0, 9000) : '') }] },
-    contents: contents,
-  });
+/** A recording from the dashboard ({ mime: 'audio/wav', data: base64 }) as a part of a Gemini message. */
+function audioPart_(audio) {
+  const data = String((audio && audio.data) || '');
+  if (!audio || audio.mime !== 'audio/wav' || !data) throw new Error('No recording arrived. Try again.');
+  if (data.length > 4000000) throw new Error('That recording is too long. Try a shorter question.');
+  if (!/^[A-Za-z0-9+\/]+=*$/.test(data)) throw new Error('The recording was damaged on the way. Try again.');
+  return { inlineData: { mimeType: 'audio/wav', data: data } };
+}
+
+/**
+ * Calls Gemini with a generateContent request and returns { text, blocked }. If the main model is busy or
+ * retired it tries GEMINI_BACKUP_MODELS in turn.
+ */
+function geminiGenerate_(body) {
+  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!key) throw new Error('GEMINI_KEY_MISSING'); // the dashboard shows the setup steps
+
+  const payload = JSON.stringify(body);
   const models = [CONFIG.GEMINI_MODEL].concat(CONFIG.GEMINI_BACKUP_MODELS || [])
     .filter(function (m, i, a) { return m && a.indexOf(m) === i; });
 
@@ -656,13 +736,10 @@ function askGemini_(messages, context) {
 
     const cand = (j.candidates || [])[0];
     const text = cand && cand.content && cand.content.parts
-      ? cand.content.parts.map(function (pt) { return pt.text || ''; }).join('').trim()
+      ? cand.content.parts.map(function (pt) { return pt.thought ? '' : pt.text || ''; }).join('').trim()
       : '';
-    if (text) return text;
-    if ((cand && cand.finishReason === 'SAFETY') || (j.promptFeedback && j.promptFeedback.blockReason)) {
-      return 'Sorry, I can\'t help with that one.';
-    }
-    throw new Error('Gemini sent back an empty answer. Try asking again.');
+    const blocked = !!((cand && cand.finishReason === 'SAFETY') || (j.promptFeedback && j.promptFeedback.blockReason));
+    return { text: text, blocked: blocked };
   }
   throw new Error('No Gemini model is available.');
 }

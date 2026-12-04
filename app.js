@@ -122,7 +122,7 @@
 
   // Bump this together with the ?v= numbers in index.html on every release.
   // The dashboard notices a new number on the website and reloads itself.
-  const APP_VERSION = '1.11';
+  const APP_VERSION = '1.12';
 
   const LANG = navigator.language || 'en-US';
   const LOCALE_12H = /[ap]\.?\s?m\.?/i.test(new Date(2020, 0, 1, 13).toLocaleTimeString(LANG));
@@ -1421,12 +1421,162 @@
 
   /* ──────────────────────────── voice input ──────────────────────────── */
 
+  // Two ways to listen:
+  //  • 'live': the browser's own speech recognition (words appear as you talk). iPadOS doesn't allow it in
+  //    Home Screen web apps, and in Safari it needs Siri & Dictation turned on.
+  //  • 'record': record with the microphone (Home Screen web apps may use it) and let Gemini, via the Apps Script,
+  //    work out what was said. This is what the iPad dashboard uses.
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let activeRec = null;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const isStandalone = () => navigator.standalone === true || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  const canRecord = () => !!(window.isSecureContext && AudioCtx && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  function voiceMode() {
+    const live = !!(SpeechRec && window.isSecureContext);
+    if (live && !isStandalone() && load('hd.voice', '') !== 'record') return 'live';
+    if (canRecord()) return 'record';
+    return live ? 'live' : '';
+  }
+  // The browser refused its speech recognition: record instead from now on (the next tap starts recording).
+  function liveRefused(error) {
+    if (!/not-allowed/.test(error || '') || !canRecord()) return false;
+    save('hd.voice', 'record');
+    return true;
+  }
 
+  const VOICE_ERR = {
+    denied: 'The microphone is blocked. Tap the mic and choose Allow. If the iPad doesn’t ask, turn it on in the iPad’s Settings → Safari → Microphone.',
+    'no-mic': 'No microphone was found. Type instead.',
+    'no-speech': 'I didn’t hear anything. Tap the mic and try again.',
+    silent: 'The microphone isn’t picking up any sound. Close this and try again.',
+    tap: 'Tap the mic to talk.',
+    unsupported: 'Voice isn’t available here. Type instead.',
+  };
+
+  // Records until the speaker pauses, as a small WAV file (16 kHz mono) for Gemini. Call it inside a tap: iPadOS
+  // only starts audio then. on: { level(0…1), speech() }. Returns { stop() (finish now), abort(), done }, where
+  // done resolves to { data: base64 WAV, secs } or fails with err.code: one of VOICE_ERR's keys, or 'cancelled'.
+  function recordVoice(on) {
+    on = on || {};
+    let ctx = null, stream = null, src = null, proc = null, over = false, watchdog = null, rate = 48000;
+    let resolveDone, rejectDone;
+    const done = new Promise((res, rej) => { resolveDone = res; rejectDone = rej; });
+    const fail = (code) => { const e = new Error(code); e.code = code; return e; };
+    const resume = () => { try { const p = ctx.state !== 'running' && ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ } };
+    const chunks = [];
+    let total = 0, noise = 0.004, run = 0, first = -1, last = -1, sound = false;
+
+    function cleanup() {
+      clearTimeout(watchdog);
+      try { if (proc) { proc.onaudioprocess = null; proc.disconnect(); } if (src) src.disconnect(); } catch (e) { /* gone */ }
+      if (stream) stream.getTracks().forEach((t) => t.stop()); // the iPad's mic light goes off
+      try { if (ctx && ctx.close) ctx.close().catch(() => {}); } catch (e) { /* closed */ }
+    }
+    function finish(code, byTap) {
+      if (over) return;
+      over = true;
+      cleanup();
+      if (code) { rejectDone(fail(code)); return; }
+      let from = 0, to = total;
+      if (first >= 0) {
+        from = Math.max(0, first - Math.round(0.35 * rate)); // a little before the first word…
+        to = Math.min(total, last + Math.round(0.5 * rate)); // …and after the last
+      } else if (!byTap || !sound) {
+        rejectDone(fail(total ? (sound ? 'no-speech' : 'silent') : byTap ? 'cancelled' : 'no-speech'));
+        return;
+      }
+      if (to - from < 0.4 * rate) { rejectDone(fail(byTap && !total ? 'cancelled' : 'no-speech')); return; }
+      resolveDone({ data: wavBase64(chunks, rate, from, to), secs: (to - from) / rate });
+    }
+    function onAudio(e) {
+      if (over) return;
+      const x = new Float32Array(e.inputBuffer.getChannelData(0)); // copied: the browser reuses its buffer
+      let sum = 0;
+      for (let i = 0; i < x.length; i++) sum += x[i] * x[i];
+      const rms = Math.sqrt(sum / x.length), at = total;
+      chunks.push(x);
+      total += x.length;
+      if (rms > 0) sound = true;
+      // Speech = clearly louder than the room. The room level ("noise") follows quiet moments only.
+      const loud = Math.max(0.008, noise * 3);
+      if (rms > loud) {
+        run++;
+        if (first < 0 && run >= 2) { first = at - (run - 1) * x.length; if (on.speech) on.speech(); }
+        last = total;
+      } else {
+        run = 0;
+        noise = rms < noise ? noise * 0.6 + rms * 0.4 : noise * 0.95 + rms * 0.05;
+      }
+      if (on.level) on.level(Math.min(1, rms / (loud * 3)));
+      const secs = total / rate;
+      if (first >= 0 ? (total - last) / rate > 1.5 || secs > 25 : secs > 8) finish();
+    }
+
+    if (!canRecord()) { finish('unsupported'); return { stop() {}, abort() {}, done: done }; }
+    try { ctx = new AudioCtx(); rate = ctx.sampleRate; resume(); } catch (e) { finish('unsupported'); }
+    if (!over) {
+      navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+        .then((s) => {
+          if (over) { s.getTracks().forEach((t) => t.stop()); return; }
+          stream = s;
+          resume();
+          src = ctx.createMediaStreamSource(s);
+          proc = ctx.createScriptProcessor(4096, 1, 1);
+          proc.onaudioprocess = onAudio;
+          src.connect(proc);
+          proc.connect(ctx.destination); // silent: nothing is written to the output
+          // No sound arriving at all → the iPad didn't let the audio start (it wants a fresh tap)
+          watchdog = setTimeout(() => { if (!total) finish('tap'); }, 2500);
+        }, (err) => {
+          const n = (err && err.name) || '';
+          finish(/NotAllowed|Security|Permission/.test(n) ? 'denied' : /NotFound|Overconstrained|NotReadable/.test(n) ? 'no-mic' : 'unsupported');
+        });
+    }
+    return { stop: () => finish('', true), abort: () => finish('cancelled'), done: done };
+  }
+
+  // Float samples (the part from…to) → 16 kHz 16-bit mono WAV, base64. Quiet recordings are turned up a little.
+  function wavBase64(chunks, rate, from, to) {
+    const all = new Float32Array(to - from);
+    let pos = 0, o = 0;
+    chunks.forEach((c) => {
+      const a = Math.max(from - pos, 0), b = Math.min(to - pos, c.length);
+      if (b > a) { all.set(c.subarray(a, b), o); o += b - a; }
+      pos += c.length;
+    });
+    const step = rate / 16000, n = Math.floor(all.length / step), pcm = new Float32Array(n);
+    let peak = 0;
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor(i * step), b = Math.min(all.length, Math.max(a + 1, Math.floor((i + 1) * step)));
+      let s = 0;
+      for (let k = a; k < b; k++) s += all[k];
+      pcm[i] = s / (b - a);
+      peak = Math.max(peak, Math.abs(pcm[i]));
+    }
+    const gain = peak > 0 ? Math.min(6, 0.9 / peak) : 1;
+    const v = new DataView(new ArrayBuffer(44 + n * 2));
+    const str = (at, t) => { for (let i = 0; i < t.length; i++) v.setUint8(at + i, t.charCodeAt(i)); };
+    str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE');
+    str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) {
+      const x = Math.max(-1, Math.min(1, pcm[i] * gain));
+      v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+    }
+    const bytes = new Uint8Array(v.buffer);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+
+  let activeRec = null, transcribing = false;
+
+  // The 🎤 next to the grocery, task and message boxes: fills in the box, then onDone(text).
   function dictate(input, btn, onDone) {
     if (activeRec) { activeRec.stop(); return; }
-    if (!SpeechRec || !window.isSecureContext) {
+    const mode = voiceMode();
+    if (mode === 'record') { dictateByRecording(input, btn, onDone); return; }
+    if (mode !== 'live') {
       input.focus();
       toast('Tap the microphone on the keyboard to dictate', 4000);
       return;
@@ -1444,7 +1594,8 @@
       input.value = t;
     };
     rec.onerror = (e) => {
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Microphone not allowed here — use the mic on the keyboard instead', 5000);
+      if (liveRefused(e.error)) toast('Tap the mic again to talk', 4000);
+      else if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Microphone not allowed here — use the mic on the keyboard instead', 5000);
       else if (e.error === 'no-speech') toast('Didn’t catch that — try again');
       else if (e.error !== 'aborted') toast('Voice input error (' + e.error + ')');
     };
@@ -1463,6 +1614,49 @@
       input.focus();
       toast('Voice input unavailable — use the mic on the keyboard', 4000);
     }
+  }
+
+  function dictateByRecording(input, btn, onDone) {
+    if (transcribing) { toast('Still writing down the last one…'); return; }
+    if (isDemo()) { input.focus(); toast('Voice typing works once Google is connected in Settings. For now, use the 🎤 on the keyboard.', 5000); return; }
+    const rec = recordVoice({
+      level: (l) => {
+        if (!btn.isConnected) { rec.abort(); return; } // its pop-up was closed
+        btn.style.setProperty('--lvl', l.toFixed(2));
+      },
+    });
+    const ended = () => { if (activeRec === rec) activeRec = null; btn.classList.remove('listening'); btn.style.removeProperty('--lvl'); };
+    activeRec = rec;
+    btn.classList.add('listening');
+    toast('Listening… just stop talking when you’re done', 3000);
+    rec.done
+      .then((clip) => {
+        ended();
+        transcribing = true;
+        toast('Writing it down…', 20000);
+        return api('transcribe', { audio: { mime: 'audio/wav', data: clip.data }, lang: LANG }, null, 45000)
+          .then((res) => {
+            transcribing = false;
+            const text = String((res && res.text) || '').trim();
+            if (!text) { toast('Didn’t catch that — try again'); return; }
+            toast(text, 1800);
+            if (!btn.isConnected) return;
+            input.value = text;
+            onDone(text);
+          }, (err) => {
+            transcribing = false;
+            const msg = String((err && err.message) || err);
+            if (/GEMINI_KEY_MISSING/.test(msg)) toast('Voice typing uses Gemini, which isn’t set up yet (see README → Ask Gemini). For now, use the 🎤 on the keyboard.', 7000);
+            else if (/Unknown action/.test(msg)) toast('For voice typing, paste the newest Code.gs into Apps Script and deploy a new version (see README).', 7000);
+            else toast('Voice typing didn’t work — ' + msg, 6000);
+          });
+      }, (err) => {
+        ended();
+        const code = err && err.code;
+        if (code === 'cancelled') return;
+        if (code === 'no-speech') toast('Didn’t catch that — try again');
+        else toast(VOICE_ERR[code] || 'Voice input error (' + ((err && err.message) || err) + ')', 6000);
+      });
   }
 
   /* ──────────────────────────── lunches ──────────────────────────── */
@@ -1831,15 +2025,19 @@
     return notes;
   }
 
-  function askGemini(messages) {
+  // clip: a recorded question ({ data }) — then messages is the conversation before it, and the answer
+  // comes back with what Gemini heard: { answer, heard }
+  function askGemini(messages, clip) {
     if (isDemo()) {
-      return new Promise((resolve) => setTimeout(() => resolve({
+      return new Promise((resolve) => setTimeout(() => resolve(Object.assign({
         answer: 'This is a **demo** answer. Connect Google in Settings and add a Gemini key to your Apps Script, and I’ll answer for real.',
-      }), 600));
+      }, clip ? { heard: '(your spoken question)' } : {})), 600));
     }
     // the conversation as Gemini wrote it (with its [[…]] instructions), so it knows what it already did
     const sent = messages.map((x) => ({ role: x.role, text: x.raw || x.text }));
-    return api('askGemini', { messages: sent, context: aiContext() }, null, 55000); // Gemini can be slow when busy
+    const p = { messages: sent, context: aiContext() };
+    if (clip) { p.audio = { mime: 'audio/wav', data: clip.data }; p.lang = LANG; }
+    return api('askGemini', p, null, 55000); // Gemini can be slow when busy
   }
 
   // A little Markdown (bold, italics, code, lists, headings) → safe HTML.
@@ -1934,7 +2132,8 @@
       let html = aiChat.length ? '' : '<div class="ai-empty">' + icon('sparkle') + '<p>Ask me anything. Tap the mic and talk.</p>' +
         '<p class="hint">For example: “What can I make with chicken, rice and broccoli?” or “How long should I boil an egg?”</p></div>';
       html += aiChat.map((x) => (x.role === 'user'
-        ? '<div class="ai-msg you">' + esc(x.text) + '</div>'
+        ? '<div class="ai-msg you' + (x.voice ? ' voice' : '') + '">' + (x.voice ? icon('mic') : '') +
+          (x.text ? esc(x.text) : '<span class="ai-heard" aria-label="Gemini is listening to your question"><i></i><i></i><i></i></span>') + '</div>'
         : '<div class="ai-msg gem">' + mdToHtml(x.text) +
           (x.done || []).map((n) => '<div class="ai-done">' + icon('tick') + esc(n) + '</div>').join('') + '</div>')).join('');
       if (pending) html += '<div class="ai-msg gem typing" aria-label="Gemini is thinking"><i></i><i></i><i></i></div>';
@@ -1944,19 +2143,34 @@
       box.scrollTop = box.scrollHeight;
     }
 
-    function send(text) {
-      text = String(text || '').trim();
-      if (!text || busy || closed) return;
+    // clip: a recorded question (see recordVoice) instead of typed text
+    function send(text, clip) {
+      text = clip ? '' : String(text || '').trim();
+      if ((!text && !clip) || busy || closed) return;
       busy = true;
       input.value = '';
-      aiChat.push({ role: 'user', text: text });
+      const q = { role: 'user', text: text, voice: !!clip };
+      const before = aiChat.slice(-11);
+      aiChat.push(q);
       aiChatAt = Date.now();
       render(true);
       setStatus('Thinking…', 'live');
-      askGemini(aiChat.slice(-12))
+      askGemini(clip ? before : aiChat.slice(-12), clip)
         .then((res) => {
+          if (clip && typeof (res && res.heard) !== 'string') throw new Error('NEW_CODE'); // an older Code.gs
           busy = false;
           const raw = String((res && res.answer) || '').trim();
+          if (clip) {
+            q.text = res.heard.trim();
+            if (!q.text && !raw) {
+              if (aiChat.indexOf(q) >= 0) aiChat.splice(aiChat.indexOf(q), 1);
+              if (closed) return;
+              render();
+              setStatus(VOICE_ERR['no-speech']);
+              return;
+            }
+            if (!q.text) q.text = '(spoken question)';
+          }
           const got = takeActions(raw);
           const done = runActions(got.acts); // even if the pop-up was closed meanwhile: it was asked for
           const answer = got.text || (done.length ? 'Done.' : 'Sorry, I don’t have an answer for that.');
@@ -1968,13 +2182,15 @@
         })
         .catch((err) => {
           busy = false;
-          aiChat.pop(); // the question goes back in the box so it can be asked again
+          const at = aiChat.indexOf(q);
+          if (at >= 0) aiChat.splice(at, 1); // a typed question goes back in the box so it can be asked again
           if (closed) return;
           input.value = text;
           const msg = String((err && err.message) || err);
           render(false, /GEMINI_KEY_MISSING/.test(msg) ? GEMINI_SETUP
             : /Unknown action/.test(msg) ? 'To use Gemini here, paste the newest <code>Code.gs</code> into Apps Script and deploy a new version (see README → “Ask Gemini”).'
-            : 'Gemini didn’t answer: ' + esc(msg) + '. Tap the mic or send to try again.');
+            : clip && /NEW_CODE|Nothing to ask/.test(msg) ? 'To talk to Gemini from the Home Screen app, paste the newest <code>Code.gs</code> into Apps Script and deploy a new version (see README → “Ask Gemini”). Until then, type your question.'
+            : 'Gemini didn’t answer: ' + esc(msg) + (clip ? '. Tap the mic to try again.' : '. Tap the mic or send to try again.'));
           setStatus('');
         });
     }
@@ -1998,9 +2214,16 @@
 
     function listen() {
       stopSpeaking();
-      if (rec) { rec.stop(); return; } // tap again: stop listening and send what was heard
+      if (rec) { // tap again: stop listening and send what was heard
+        const recorded = !!rec.done;
+        rec.stop();
+        if (recorded) unlockSpeech(); // the mic is off now, so this tap can let the answer be read aloud
+        return;
+      }
       if (busy) return;
-      if (!SpeechRec || !window.isSecureContext) {
+      const mode = voiceMode();
+      if (mode === 'record') { record(); return; }
+      if (mode !== 'live') {
         setStatus('Tap the box below, then the 🎤 on the keyboard, to speak.');
         input.focus();
         return;
@@ -2018,7 +2241,8 @@
         input.value = t;
       };
       r.onerror = (e) => {
-        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') setStatus('The microphone isn’t available here. Tap the box below and use the 🎤 on the keyboard.', 'bad');
+        if (liveRefused(e.error)) setStatus(VOICE_ERR.tap); // records instead from now on
+        else if (e.error === 'not-allowed' || e.error === 'service-not-allowed') setStatus('The microphone isn’t available here. Tap the box below and use the 🎤 on the keyboard.', 'bad');
         else if (e.error === 'no-speech') setStatus('I didn’t hear anything. Tap the mic and try again.');
         else if (e.error !== 'aborted') setStatus('Voice input error (' + e.error + ').', 'bad');
       };
@@ -2037,6 +2261,26 @@
       } catch (err) {
         setStatus('Voice input isn’t available. Type your question instead.', 'bad');
       }
+    }
+
+    // Home Screen app: record the question; Gemini listens to it and says what it heard along with the answer
+    function record() {
+      const r = recordVoice({ level: (l) => mic.style.setProperty('--lvl', l.toFixed(2)) });
+      const ended = () => { if (rec === r) rec = null; mic.classList.remove('listening'); mic.style.removeProperty('--lvl'); };
+      rec = r;
+      mic.classList.add('listening');
+      setStatus('Listening… just stop talking when you’re done.', 'live');
+      r.done.then((clip) => {
+        ended();
+        if (!closed) send('', clip);
+      }, (err) => {
+        ended();
+        if (closed) return;
+        const code = err && err.code;
+        if (code === 'cancelled') { if (/^Listening/.test($('#aiStatus', m).textContent)) setStatus(''); return; }
+        setStatus(VOICE_ERR[code] || 'Voice input error (' + ((err && err.message) || err) + ').', code === 'no-speech' || code === 'tap' ? '' : 'bad');
+        if (code === 'no-mic' || code === 'unsupported') input.focus();
+      });
     }
 
     mic.addEventListener('click', listen);
@@ -2064,7 +2308,7 @@
     speechUnlocked = true;
     try { const hush = new SpeechSynthesisUtterance(' '); hush.volume = 0; speechSynthesis.speak(hush); } catch (e) { /* no speech */ }
   }
-  const MIC_TAPS = '#aiBtn, #aiMic, #micBtn';
+  const MIC_TAPS = '#aiBtn, #aiMic, #micBtn, #taskMic, #msgMic';
   function onAnyTap(e) {
     const t = e.target;
     if (t && t.closest && t.closest(MIC_TAPS)) return;
