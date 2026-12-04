@@ -6,7 +6,7 @@ A full-screen family dashboard for an iPad on the wall or kitchen counter:
 - **Calendar**: events merged from all your Google Calendars, colour-coded, with the current event highlighted. The month button opens a month grid; tap any day to see all of its events, and use ‹ › to move between months
 - **Tasks**: the Google Tasks lists you choose (just **Family** by default), sorted by due date. Tap **+** to add one (type or say it, pick the list and an optional due date), and tap a task to check it off (tap again within 2½ seconds to undo)
 - **Groceries**: type, tap the mic, or tap the barcode button and scan a product to add items ("milk, eggs and bread" becomes three items). The list lives in Google Tasks (the **Groceries** list unless you pick another in Settings), so it is also on your phone in the Google Tasks app at the store.
-- **Ask Gemini**: one tap opens Gemini
+- **Ask Gemini**: a voice assistant in a pop-up. Tap the button, ask out loud, and the answer appears and is read aloud; follow-up questions keep the conversation going
 - **Messages**: a family message board kept in a Google Tasks list called **Messages**. Post from your phone or tap **+** on the iPad, address a message to someone so it gets their coloured name tag, and tap it to clear it.
 - **School lunches**: Monday to Friday lunch orders (titled with your child's name, set in Settings); tap a day to edit, with quick picks for repeat orders
 - **Night clock**: from 10 PM to 6 AM the screen goes black with a dim clock; tap to wake
@@ -104,7 +104,20 @@ Tap the barcode button in the Groceries card (next to the mic) and hold a produc
 
 ## Ask Gemini
 
-The button opens Gemini straight away. If the Gemini app is installed on the iPad, iPadOS may open it instead of the website. To point the button at a different assistant, go to ⚙️ **Settings → Ask button** and change the name and web address (for example `Claude` and `https://claude.ai/new`).
+Tap **Ask Gemini** and a pop-up starts listening straight away. Ask out loud, and just stop talking when you're done. The answer appears in the pop-up and is read aloud. Tap the mic again for a follow-up: the pop-up remembers the conversation until you tap **New conversation**, or for 15 minutes after you last used it. You can also type. The speaker button turns reading aloud on or off; there's the same switch in ⚙️ **Settings → Ask Gemini**.
+
+Google doesn't allow the Gemini website to be shown inside another page, so the pop-up talks to Gemini through your Apps Script. That needs a free Gemini API key, which you add once (about 2 minutes, on a computer):
+
+1. Go to **https://aistudio.google.com/apikey**, sign in with your Google account, and click **Create API key**. Copy the key.
+2. In **script.google.com**, open your Home Dashboard project → ⚙️ **Project Settings** → **Script Properties** → **Add script property**. Property: `GEMINI_API_KEY`, value: your key. Click **Save script properties**.
+3. Paste in the newest `Code.gs` (if you haven't already) and save. Choose **`testGemini`** in the function menu and click **▶ Run**. Allow the new permission ("Connect to an external service"). The log should show a short hello from Gemini.
+4. **Deploy → Manage deployments → ✏️ → Version: New version → Deploy.**
+
+Good to know:
+- The key stays in your Apps Script, never on the iPad or on GitHub. The dashboard sends your questions plus the date, time, your town and your units, so answers like "is it a good day for a walk?" make sense.
+- Google's free tier has daily limits that are generous for a family. Google's terms let it use free-tier conversations to improve its products, so don't share anything private with it.
+- If the mic button says it isn't allowed (some iPadOS versions block it in Home Screen apps), tap the text box and use the 🎤 on the keyboard instead.
+- **Open the Gemini website** at the bottom of the pop-up still opens the full Gemini site if you need it.
 
 ## Messages
 
@@ -133,5 +146,6 @@ The Messages card shows the open tasks in a Google Tasks list called **Messages*
 | Tasks card is missing some lists | By default it shows only **Family**. Tick more lists in ⚙️ Settings → Tasks. |
 | Settings looks different from this guide | The iPad is running an older copy: tap ⚙️ → **Reload dashboard**, and check the version at the bottom of Settings. |
 | Weather says "Sample" | Set your town in Settings → Weather. |
+| Gemini says it isn't connected | Follow the steps under "Ask Gemini" above. |
 | Adding a task says to update the Apps Script | Paste the newest `Code.gs` and deploy a new version (see "Updating `Code.gs` later"). |
 | Messages card says to update the Apps Script | Paste the newest `Code.gs` and deploy a new version (see "Updating `Code.gs` later"). |

@@ -96,6 +96,8 @@
     month: '<rect x="3" y="4.5" width="18" height="17" rx="2.5"/><path d="M16 2.5v4M8 2.5v4M3 10h18M7.5 14h.01M12 14h.01M16.5 14h.01M7.5 17.5h.01M12 17.5h.01M16.5 17.5h.01"/>',
     barcode: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7.5 8v8M11 8v8M14 8v8M17 8v8"/>',
     switchcam: '<path d="M20 7h-3.2l-1.6-2.4a1.4 1.4 0 0 0-1.2-.6h-4a1.4 1.4 0 0 0-1.2.6L7.2 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M9 13.5a3 3 0 0 1 5.2-2M15 12.5a3 3 0 0 1-5.2 2M14.2 9.5v2h-2M9.8 16.5v-2h2"/>',
+    volume: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+    mute: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/>',
     message: '<path d="M21 14.5a2 2 0 0 1-2 2H8l-4.5 4V5.5a2 2 0 0 1 2-2H19a2 2 0 0 1 2 2z"/>',
     alert: '<circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
   };
@@ -106,7 +108,7 @@
 
   // Bump this together with the ?v= numbers in index.html on every release.
   // The dashboard notices a new number on the website and reloads itself.
-  const APP_VERSION = '1.7';
+  const APP_VERSION = '1.8';
 
   const LANG = navigator.language || 'en-US';
   const LOCALE_12H = /[ap]\.?\s?m\.?/i.test(new Date(2020, 0, 1, 13).toLocaleTimeString(LANG));
@@ -131,8 +133,7 @@
     msgTitle: 'Messages',
     msgNames: '',      // e.g. "Sam, Alex": the "For" buttons and coloured name tags on messages
     messageListId: '', // '' = the Google Tasks list called "Messages"; or the list ID picked in Settings
-    aiName: 'Gemini',                       // the Ask button opens this one assistant
-    aiUrl: 'https://gemini.google.com/app',
+    aiSpeak: true, // read Gemini's answers aloud
   };
 
   let S = Object.assign({}, DEFAULTS, load('hd.settings', {}));
@@ -1594,13 +1595,213 @@
     input.focus();
   }
 
-  /* ──────────────────────────── Ask AI (Gemini) ──────────────────────────── */
+  /* ──────────────────────────── Ask Gemini (voice-first pop-up) ──────────────────────────── */
 
-  // The Ask button opens one assistant directly: Gemini, unless changed in Settings.
-  const aiName = () => (S.aiName || '').trim() || 'Gemini';
-  const aiTarget = () => (/^https?:\/\//i.test((S.aiUrl || '').trim()) ? S.aiUrl.trim() : DEFAULTS.aiUrl);
-  function renderAiButton() { setHTML($('#aiLabel'), esc('Ask ' + aiName())); }
-  function openAssistant() { window.open(aiTarget(), '_blank'); }
+  // Google doesn't let gemini.google.com be shown inside another page, so the pop-up talks to
+  // Gemini itself, through your Apps Script (which holds the API key).
+  const GEMINI_WEB = 'https://gemini.google.com/app';
+  let aiChat = [];   // this conversation: [{ role: 'user' | 'model', text }]
+  let aiChatAt = 0;  // when it was last used (a fresh one starts after 15 idle minutes)
+
+  function aiContext() {
+    const now = new Date();
+    return 'It is ' + DOW_LONG[now.getDay()] + ', ' + MON_LONG[now.getMonth()] + ' ' + now.getDate() + ', ' + now.getFullYear() +
+      ', ' + fmtTimeStr(now) + '.' + (S.place ? ' The family lives in or near ' + S.place + '.' : '') +
+      ' Use ' + (S.units === 'F' ? 'US units and °F.' : 'metric units and °C.');
+  }
+
+  function askGemini(messages) {
+    if (isDemo()) {
+      return new Promise((resolve) => setTimeout(() => resolve({
+        answer: 'This is a **demo** answer. Connect Google in Settings and add a Gemini key to your Apps Script, and I’ll answer for real.',
+      }), 600));
+    }
+    return api('askGemini', { messages: messages, context: aiContext() });
+  }
+
+  // A little Markdown (bold, italics, code, lists, headings) → safe HTML.
+  function mdToHtml(md) {
+    const inline = (t) => t
+      .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+      .replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\w)/g, '$1<i>$2</i>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+    let html = '', list = '';
+    esc(md).split('\n').forEach((line) => {
+      const item = /^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/.exec(line);
+      if (item) {
+        const tag = item[1] ? 'ol' : 'ul';
+        if (list !== tag) { if (list) html += '</' + list + '>'; html += '<' + tag + '>'; list = tag; }
+        html += '<li>' + inline(item[2]) + '</li>';
+        return;
+      }
+      if (list) { html += '</' + list + '>'; list = ''; }
+      const head = /^#{1,6}\s+(.*)$/.exec(line);
+      if (head) html += '<p><b>' + inline(head[1]) + '</b></p>';
+      else if (line.trim()) html += '<p>' + inline(line) + '</p>';
+    });
+    return html + (list ? '</' + list + '>' : '');
+  }
+  const mdToSpeech = (md) => String(md).replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*[-*•]\s+/gm, '').replace(/[*_`#>]+/g, '').replace(/[ \t]+/g, ' ').trim();
+
+  let aiVoice = null;
+  function pickVoice() {
+    if (aiVoice || !window.speechSynthesis) return aiVoice;
+    const norm = (l) => String(l || '').replace('_', '-').toLowerCase();
+    const lang = norm(LANG), voices = speechSynthesis.getVoices().filter((v) => norm(v.lang).indexOf(lang.slice(0, 2)) === 0);
+    aiVoice = voices.filter((v) => norm(v.lang) === lang && /enhanced|premium|siri/i.test(v.name))[0] ||
+      voices.filter((v) => norm(v.lang) === lang)[0] || voices[0] || null;
+    return aiVoice;
+  }
+  function speak(text, onEnd) {
+    if (!S.aiSpeak || !window.speechSynthesis) { if (onEnd) onEnd(); return; }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(mdToSpeech(text).slice(0, 2000));
+    u.lang = LANG;
+    const v = pickVoice();
+    if (v) u.voice = v;
+    u.onend = u.onerror = () => { if (onEnd) onEnd(); };
+    speechSynthesis.speak(u);
+  }
+  const stopSpeaking = () => { if (window.speechSynthesis) speechSynthesis.cancel(); };
+
+  const GEMINI_SETUP =
+    '<b>Gemini isn’t connected yet.</b> To turn it on (about 2 minutes, on a computer):' +
+    '<ol><li>Get a free API key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</li>' +
+    '<li>In script.google.com, open your Home Dashboard project → ⚙️ <b>Project Settings</b> → <b>Script Properties</b> → <b>Add script property</b>. ' +
+    'Property: <code>GEMINI_API_KEY</code>, value: your key. Save.</li>' +
+    '<li>Paste the newest <code>Code.gs</code>, run <b>testGemini</b> once and allow the new permission, then ' +
+    '<b>Deploy → Manage deployments → ✏️ → New version</b>.</li></ol>' +
+    'Until then, you can use the <a href="' + GEMINI_WEB + '" target="_blank" rel="noopener">Gemini website</a>.';
+
+  function openGemini() {
+    // iPadOS only lets a page talk after a tap: say nothing now, inside this tap, so answers can be read aloud later.
+    if (window.speechSynthesis && S.aiSpeak) {
+      try { const hush = new SpeechSynthesisUtterance(' '); hush.volume = 0; speechSynthesis.speak(hush); } catch (e) { /* no speech */ }
+    }
+    if (Date.now() - aiChatAt > 15 * 60e3) aiChat = [];
+    let rec = null, closed = false, busy = false;
+    const m = openModal(
+      '<div class="modal-head"><h2 class="ai-title">' + icon('sparkle') + 'Gemini</h2><span class="grow"></span>' +
+        '<button class="icon-btn" type="button" id="aiSpeakBtn"></button>' +
+        '<button class="icon-btn" type="button" data-close aria-label="Close">' + icon('close') + '</button></div>' +
+      '<div class="ai-chat" id="aiChat"></div>' +
+      '<div class="ai-status" id="aiStatus"></div>' +
+      '<form class="ai-ask" id="aiForm"><input type="text" id="aiText" placeholder="Ask anything…" autocomplete="off" enterkeyhint="send">' +
+        '<button type="button" class="ai-mic" id="aiMic" aria-label="Speak your question">' + icon('mic') + '</button></form>' +
+      '<div class="ai-foot"><a href="' + GEMINI_WEB + '" target="_blank" rel="noopener">Open the Gemini website' + icon('external') + '</a>' +
+        '<button type="button" class="link-btn" id="aiNew">New conversation</button></div>',
+      { cls: 'modal-gemini', onClose: () => { closed = true; if (rec) { try { rec.abort(); } catch (e) { /* ended */ } } stopSpeaking(); } });
+    const input = $('#aiText', m), mic = $('#aiMic', m), speakBtn = $('#aiSpeakBtn', m);
+    const setStatus = (text, cls) => { const el = $('#aiStatus', m); el.textContent = text || ''; el.className = 'ai-status' + (cls ? ' ' + cls : ''); };
+    const paintSpeaker = () => {
+      speakBtn.innerHTML = icon(S.aiSpeak ? 'volume' : 'mute');
+      speakBtn.setAttribute('aria-label', S.aiSpeak ? 'Answers are read aloud (tap to stop)' : 'Answers are not read aloud (tap to turn on)');
+    };
+
+    function render(pending, extra) {
+      let html = aiChat.length ? '' : '<div class="ai-empty">' + icon('sparkle') + '<p>Ask me anything. Tap the mic and talk.</p>' +
+        '<p class="hint">For example: “What can I make with chicken, rice and broccoli?” or “How long should I boil an egg?”</p></div>';
+      html += aiChat.map((x) => (x.role === 'user'
+        ? '<div class="ai-msg you">' + esc(x.text) + '</div>'
+        : '<div class="ai-msg gem">' + mdToHtml(x.text) + '</div>')).join('');
+      if (pending) html += '<div class="ai-msg gem typing" aria-label="Gemini is thinking"><i></i><i></i><i></i></div>';
+      if (extra) html += '<div class="ai-msg err">' + extra + '</div>';
+      const box = $('#aiChat', m);
+      box.innerHTML = html;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function send(text) {
+      text = String(text || '').trim();
+      if (!text || busy || closed) return;
+      busy = true;
+      input.value = '';
+      aiChat.push({ role: 'user', text: text });
+      aiChatAt = Date.now();
+      render(true);
+      setStatus('Thinking…', 'live');
+      askGemini(aiChat.slice(-12))
+        .then((res) => {
+          busy = false;
+          const answer = String((res && res.answer) || '').trim() || 'Sorry, I don’t have an answer for that.';
+          aiChat.push({ role: 'model', text: answer });
+          aiChatAt = Date.now();
+          if (closed) return;
+          render();
+          if (S.aiSpeak && window.speechSynthesis) setStatus('Speaking… tap the speaker to stop.', 'live'); else setStatus('');
+          speak(answer, () => { if (!closed && /^Speaking/.test($('#aiStatus', m).textContent)) setStatus(''); });
+        })
+        .catch((err) => {
+          busy = false;
+          aiChat.pop(); // the question goes back in the box so it can be asked again
+          if (closed) return;
+          input.value = text;
+          const msg = String((err && err.message) || err);
+          render(false, /GEMINI_KEY_MISSING/.test(msg) ? GEMINI_SETUP
+            : /Unknown action/.test(msg) ? 'To use Gemini here, paste the newest <code>Code.gs</code> into Apps Script and deploy a new version (see README → “Ask Gemini”).'
+            : 'Gemini didn’t answer: ' + esc(msg) + '. Tap the mic or send to try again.');
+          setStatus('');
+        });
+    }
+
+    function listen() {
+      stopSpeaking();
+      if (rec) { rec.stop(); return; } // tap again: stop listening and send what was heard
+      if (busy) return;
+      if (!SpeechRec || !window.isSecureContext) {
+        setStatus('Tap the box below, then the 🎤 on the keyboard, to speak.');
+        input.focus();
+        return;
+      }
+      let heard = '';
+      const r = new SpeechRec();
+      r.lang = LANG;
+      r.interimResults = true;
+      r.continuous = false;
+      r.maxAlternatives = 1;
+      r.onresult = (e) => {
+        let t = '';
+        for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+        heard = t;
+        input.value = t;
+      };
+      r.onerror = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') setStatus('The microphone isn’t available here. Tap the box below and use the 🎤 on the keyboard.', 'bad');
+        else if (e.error === 'no-speech') setStatus('I didn’t hear anything. Tap the mic and try again.');
+        else if (e.error !== 'aborted') setStatus('Voice input error (' + e.error + ').', 'bad');
+      };
+      r.onend = () => {
+        rec = null;
+        mic.classList.remove('listening');
+        if (closed) return;
+        if (heard.trim()) send(heard);
+        else if (/^Listening/.test($('#aiStatus', m).textContent)) setStatus('');
+      };
+      try {
+        r.start();
+        rec = r;
+        mic.classList.add('listening');
+        setStatus('Listening… just stop talking when you’re done.', 'live');
+      } catch (err) {
+        setStatus('Voice input isn’t available. Type your question instead.', 'bad');
+      }
+    }
+
+    mic.addEventListener('click', listen);
+    $('#aiForm', m).addEventListener('submit', (e) => { e.preventDefault(); stopSpeaking(); send(input.value); });
+    speakBtn.addEventListener('click', () => {
+      S.aiSpeak = !S.aiSpeak;
+      saveSettings();
+      if (!S.aiSpeak) { stopSpeaking(); if (/^Speaking/.test($('#aiStatus', m).textContent)) setStatus(''); }
+      paintSpeaker();
+    });
+    $('#aiNew', m).addEventListener('click', () => { stopSpeaking(); aiChat = []; render(); setStatus(''); });
+
+    paintSpeaker();
+    render();
+    listen(); // voice first: start listening straight away (we're still inside the tap that opened this)
+  }
 
   /* ──────────────────────────── modal ──────────────────────────── */
 
@@ -1713,12 +1914,9 @@
         </fieldset>
 
         <fieldset>
-          <legend>Ask button</legend>
-          <div class="grid2">
-            <label class="field"><span>Assistant</span><input id="sAiName" type="text" value="${esc(aiName())}" placeholder="Gemini"></label>
-            <label class="field"><span>Web address</span><input id="sAiUrl" type="url" value="${esc(aiTarget())}" placeholder="https://gemini.google.com/app" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-          </div>
-          <p class="hint">The button opens this assistant straight away. If the Gemini app is installed, the iPad may open it instead of the website.</p>
+          <legend>Ask Gemini</legend>
+          <label class="check-field"><input type="checkbox" id="sAiSpeak" ${S.aiSpeak ? 'checked' : ''}> Read Gemini’s answers aloud</label>
+          <p class="hint">Gemini answers through your Apps Script, using a free Gemini API key saved there as <b>GEMINI_API_KEY</b> (see README → “Ask Gemini”).</p>
         </fieldset>
 
         <fieldset>
@@ -1845,8 +2043,7 @@
         nightMode: $('#sNight', m).checked,
         nightStart: val('sNightStart') || '22:00',
         nightEnd: val('sNightEnd') || '06:00',
-        aiName: val('sAiName') || 'Gemini',
-        aiUrl: /^https?:\/\//i.test(val('sAiUrl')) ? val('sAiUrl') : DEFAULTS.aiUrl,
+        aiSpeak: $('#sAiSpeak', m).checked,
       });
     }
 
@@ -2008,7 +2205,6 @@
     renderGroceries();
     renderLunch();
     renderMessages();
-    renderAiButton();
   }
 
   const bootAt = Date.now();
@@ -2040,7 +2236,7 @@
   }
 
   function wire() {
-    $('#aiBtn').addEventListener('click', openAssistant);
+    $('#aiBtn').addEventListener('click', openGemini);
     $('#calMonth').addEventListener('click', openMonthView);
     $('#settingsBtn').addEventListener('click', () => openSettings());
     $('#status').addEventListener('click', () => {

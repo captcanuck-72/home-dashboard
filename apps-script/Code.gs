@@ -49,6 +49,11 @@ const CONFIG = {
 
   // Lunch entries older than this many days are deleted.
   LUNCH_HISTORY_DAYS: 120,
+
+  // Gemini model for the dashboard's "Ask Gemini" pop-up. "gemini-flash-latest" follows Google's
+  // newest Flash model; if Google ever retires that name, the script falls back to "gemini-2.5-flash".
+  // The API key is NOT kept here: add it as the script property GEMINI_API_KEY (see README).
+  GEMINI_MODEL: 'gemini-flash-latest',
 };
 
 /* ───────────────────────── one-time setup ───────────────────────── */
@@ -71,6 +76,14 @@ function setup() {
   console.log('Tasks card shows (until you pick in Settings): ' + getTasks_().lists.join(', '));
   console.log('Grocery list: "' + titleOf(groceryId) + '" · Message board: "' + titleOf(messageId) + '" (both in Google Tasks)');
   console.log('YOUR DASHBOARD KEY →  ' + key);
+}
+
+/**
+ * Run this after saving your Gemini API key as the script property GEMINI_API_KEY.
+ * It approves the new "connect to an external service" permission and checks the key works.
+ */
+function testGemini() {
+  console.log('Gemini says: ' + askGemini_([{ role: 'user', text: 'Say hello to the family in one short sentence.' }], ''));
 }
 
 /** Run this if your key ever leaks. Then paste the new key into the dashboard. */
@@ -170,6 +183,10 @@ function route_(action, p) {
       if (!p.id) throw new Error('Missing id');
       Tasks.Tasks.patch({ status: 'completed' }, messageListId_(p.messageList), p.id);
       return { messages: getMessages_(p.messageList) };
+
+    case 'askGemini':
+      // The dashboard's voice assistant: { messages: [{ role: 'user'|'model', text }], context }
+      return { answer: askGemini_(p.messages, p.context) };
 
     case 'setLunches':
       setLunches_(p.lunches || {});
@@ -567,4 +584,60 @@ function setLunches_(changes) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ───────────────────────── Ask Gemini (voice assistant) ───────────────────────── */
+
+const GEMINI_STYLE_ =
+  'You are the voice assistant on a family\'s kitchen dashboard. Your answers are read aloud, so be warm and brief: ' +
+  'two to four short sentences unless asked for more, plain everyday words, no tables, and simple lists only when they really help.';
+
+/**
+ * Sends the conversation to Gemini and returns its answer as text.
+ * The API key lives in the script property GEMINI_API_KEY, so it never reaches the iPad or GitHub.
+ */
+function askGemini_(messages, context) {
+  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!key) throw new Error('GEMINI_KEY_MISSING'); // the dashboard shows the setup steps
+
+  const contents = (Array.isArray(messages) ? messages : [])
+    .slice(-12)
+    .map(function (m) {
+      return { role: m && m.role === 'model' ? 'model' : 'user', parts: [{ text: String((m && m.text) || '').slice(0, 4000) }] };
+    })
+    .filter(function (c) { return c.parts[0].text.trim(); });
+  if (!contents.length || contents[contents.length - 1].role !== 'user') throw new Error('Nothing to ask');
+
+  const payload = JSON.stringify({
+    systemInstruction: { parts: [{ text: GEMINI_STYLE_ + (context ? ' ' + String(context).slice(0, 500) : '') }] },
+    contents: contents,
+  });
+  const models = [CONFIG.GEMINI_MODEL, 'gemini-2.5-flash'].filter(function (m, i, a) { return m && a.indexOf(m) === i; });
+
+  for (let i = 0; i < models.length; i++) {
+    const res = UrlFetchApp.fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(models[i]) + ':generateContent', {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { 'x-goog-api-key': key },
+        payload: payload,
+        muteHttpExceptions: true,
+      });
+    const code = res.getResponseCode();
+    if (code === 404 && i < models.length - 1) continue; // that model name was retired: try the next one
+    let j = {};
+    try { j = JSON.parse(res.getContentText()); } catch (err) { j = {}; }
+    if (code !== 200) throw new Error('Gemini: ' + ((j.error && j.error.message) || 'HTTP ' + code));
+
+    const cand = (j.candidates || [])[0];
+    const text = cand && cand.content && cand.content.parts
+      ? cand.content.parts.map(function (pt) { return pt.text || ''; }).join('').trim()
+      : '';
+    if (text) return text;
+    if ((cand && cand.finishReason === 'SAFETY') || (j.promptFeedback && j.promptFeedback.blockReason)) {
+      return 'Sorry, I can\'t help with that one.';
+    }
+    throw new Error('Gemini sent back an empty answer. Try asking again.');
+  }
+  throw new Error('No Gemini model is available.');
 }
