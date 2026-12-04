@@ -50,10 +50,12 @@ const CONFIG = {
   // Lunch entries older than this many days are deleted.
   LUNCH_HISTORY_DAYS: 120,
 
-  // Gemini model for the dashboard's "Ask Gemini" pop-up. "gemini-flash-latest" follows Google's
-  // newest Flash model; if Google ever retires that name, the script falls back to "gemini-2.5-flash".
+  // Gemini model for the dashboard's "Ask Gemini" pop-up. "gemini-flash-lite-latest" always points at
+  // Google's current fast model (quick answers suit voice). If it's busy or retired, the script tries
+  // GEMINI_BACKUP_MODELS in turn.
   // The API key is NOT kept here: add it as the script property GEMINI_API_KEY (see README).
-  GEMINI_MODEL: 'gemini-flash-latest',
+  GEMINI_MODEL: 'gemini-flash-lite-latest',
+  GEMINI_BACKUP_MODELS: ['gemini-3.5-flash-lite', 'gemini-flash-latest'],
 };
 
 /* ───────────────────────── one-time setup ───────────────────────── */
@@ -612,7 +614,8 @@ function askGemini_(messages, context) {
     systemInstruction: { parts: [{ text: GEMINI_STYLE_ + (context ? ' ' + String(context).slice(0, 500) : '') }] },
     contents: contents,
   });
-  const models = [CONFIG.GEMINI_MODEL, 'gemini-2.5-flash'].filter(function (m, i, a) { return m && a.indexOf(m) === i; });
+  const models = [CONFIG.GEMINI_MODEL].concat(CONFIG.GEMINI_BACKUP_MODELS || [])
+    .filter(function (m, i, a) { return m && a.indexOf(m) === i; });
 
   for (let i = 0; i < models.length; i++) {
     const res = UrlFetchApp.fetch(
@@ -624,7 +627,8 @@ function askGemini_(messages, context) {
         muteHttpExceptions: true,
       });
     const code = res.getResponseCode();
-    if (code === 404 && i < models.length - 1) continue; // that model name was retired: try the next one
+    // Retired (404), busy (429/503) or failing (500): try the next model. Key problems (400/403) stop here.
+    if ((code === 404 || code === 429 || code === 500 || code === 503) && i < models.length - 1) continue;
     let j = {};
     try { j = JSON.parse(res.getContentText()); } catch (err) { j = {}; }
     if (code !== 200) throw new Error('Gemini: ' + ((j.error && j.error.message) || 'HTTP ' + code));

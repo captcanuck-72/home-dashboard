@@ -108,7 +108,7 @@
 
   // Bump this together with the ?v= numbers in index.html on every release.
   // The dashboard notices a new number on the website and reloads itself.
-  const APP_VERSION = '1.8';
+  const APP_VERSION = '1.8.1';
 
   const LANG = navigator.language || 'en-US';
   const LOCALE_12H = /[ap]\.?\s?m\.?/i.test(new Date(2020, 0, 1, 13).toLocaleTimeString(LANG));
@@ -181,11 +181,11 @@
 
   /* ──────────────────────────── API ──────────────────────────── */
 
-  function api(action, payload, cfg) {
+  function api(action, payload, cfg, ms) {
     cfg = cfg || S;
     const body = JSON.stringify(Object.assign({ action: action, key: cfg.apiKey }, payload || {}));
     // No custom headers → a "simple" CORS request, which Apps Script accepts without a preflight.
-    return fetchJSON(cfg.apiUrl, { method: 'POST', body: body, redirect: 'follow' }, 30000)
+    return fetchJSON(cfg.apiUrl, { method: 'POST', body: body, redirect: 'follow' }, ms || 30000)
       .catch((err) => {
         if (err.code === 'BADJSON') throw new Error('Google sent back a web page instead of data. Check the web app is deployed with access set to “Anyone”.');
         if (err instanceof TypeError) throw new Error('Can’t reach Google. Check the web app URL and the internet connection.');
@@ -1616,7 +1616,7 @@
         answer: 'This is a **demo** answer. Connect Google in Settings and add a Gemini key to your Apps Script, and I’ll answer for real.',
       }), 600));
     }
-    return api('askGemini', { messages: messages, context: aiContext() });
+    return api('askGemini', { messages: messages, context: aiContext() }, null, 55000); // Gemini can be slow when busy
   }
 
   // A little Markdown (bold, italics, code, lists, headings) → safe HTML.
