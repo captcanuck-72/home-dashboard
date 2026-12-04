@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>Home</title>
-  <link rel="stylesheet" href="styles.css?v=1.5">
+  <link rel="stylesheet" href="styles.css?v=1.6">
 </head>
 <body>
   <main class="dash" id="dash">
@@ -26,7 +26,7 @@
       <section class="card weather" id="weather" aria-label="Weather (tap for details)"></section>
 
       <div class="actions">
-        <button class="ai-btn" id="aiBtn" type="button"><span data-icon="sparkle"></span>Ask AI</button>
+        <button class="ai-btn" id="aiBtn" type="button"><span data-icon="sparkle"></span><span id="aiLabel">Ask Gemini</span></button>
         <div class="actions-row">
           <button class="status" id="status" type="button"></button>
           <button class="icon-btn" id="settingsBtn" type="button" aria-label="Settings"><span data-icon="sliders"></span></button>
@@ -37,7 +37,10 @@
     <section class="card cal" aria-label="Calendar">
       <div class="card-head">
         <h2 class="card-title"><span data-icon="calendar"></span>Calendar</h2>
-        <span class="card-meta" id="calMeta"></span>
+        <div class="card-tools">
+          <span class="card-meta" id="calMeta"></span>
+          <button class="mini-btn" id="calMonth" type="button" aria-label="Month view"><span data-icon="month"></span></button>
+        </div>
       </div>
       <div class="card-body" id="calBody"></div>
     </section>
@@ -104,6 +107,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Bump ?v= (and APP_VERSION in app.js) on every release so iPads fetch the new files. -->
-  <script src="app.js?v=1.5"></script>
+  <script src="app.js?v=1.6"></script>
 </body>
 </html>

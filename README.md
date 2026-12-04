@@ -3,10 +3,10 @@
 A full-screen family dashboard for an iPad on the wall or kitchen counter:
 
 - **Clock & weather**: the current temperature and "feels like", a rain/snow heads-up for the next 12 hours, and a multi-day forecast. Tap the weather for the full day (hour by hour, high/low, chance and amount of rain or snow, wind and gusts, humidity, UV, sunrise and sunset), or tap a forecast day for that day (Open-Meteo, free, no account)
-- **Calendar**: events merged from all your Google Calendars, colour-coded, with the current event highlighted
+- **Calendar**: events merged from all your Google Calendars, colour-coded, with the current event highlighted. The month button opens a month grid; tap any day to see all of its events, and use ‹ › to move between months
 - **Tasks**: the Google Tasks lists you choose (just **Family** by default), sorted by due date. Tap **+** to add one (type or say it, pick the list and an optional due date), and tap a task to check it off (tap again within 2½ seconds to undo)
 - **Groceries**: type or tap the mic to add items ("milk, eggs and bread" becomes three items). The list lives in Google Tasks (the **Groceries** list unless you pick another in Settings), so it is also on your phone in the Google Tasks app at the store.
-- **Ask AI**: one tap opens Claude, ChatGPT, Gemini or Perplexity, optionally with your question already filled in
+- **Ask Gemini**: one tap opens Gemini
 - **Messages**: a family message board kept in a Google Tasks list called **Messages**. Post from your phone or tap **+** on the iPad, address a message to someone so it gets their coloured name tag, and tap it to clear it.
 - **School lunches**: Monday to Friday lunch orders (titled with your child's name, set in Settings); tap a day to edit, with quick picks for repeat orders
 - **Night clock**: from 10 PM to 6 AM the screen goes black with a dim clock; tap to wake
@@ -92,9 +92,9 @@ The page refreshes Google data every 5 minutes and weather every 15, reloads its
   The shortcut adds to the list called **Groceries**. If you picked a different grocery list in the dashboard's Settings, set `GROCERY_LIST_NAME` in `Code.gs` to that list's name (then deploy a new version) so Siri and the dashboard use the same list.
 - **Phone at the store**: open the **Google Tasks** app, go to your grocery list, and check items off. They disappear from the dashboard too.
 
-## Ask AI
+## Ask Gemini
 
-The button opens a panel of assistants. If you type or say a question first, Claude, ChatGPT and Perplexity open with it filled in. To change the list, go to **Settings → Ask AI buttons**, one `Name | URL` per line, with `%s` where the question goes.
+The button opens Gemini straight away. If the Gemini app is installed on the iPad, iPadOS may open it instead of the website. To point the button at a different assistant, go to ⚙️ **Settings → Ask button** and change the name and web address (for example `Claude` and `https://claude.ai/new`).
 
 ## Messages
 

@@ -122,6 +122,10 @@ function route_(action, p) {
     case 'all':
       return loadAll_(p);
 
+    case 'events':
+      // Just the calendar, for the dashboard's month view (up to 62 days at a time).
+      return { calendar: getEvents_(p.from, p.to, p.calendars) };
+
     case 'lists':
       // Everything the dashboard's Settings can choose from: calendars, task lists, grocery list.
       return {

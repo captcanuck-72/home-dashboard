@@ -93,6 +93,7 @@
     pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
     tick: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     play: '<path d="M7 4.5v15l12-7.5z"/>',
+    month: '<rect x="3" y="4.5" width="18" height="17" rx="2.5"/><path d="M16 2.5v4M8 2.5v4M3 10h18M7.5 14h.01M12 14h.01M16.5 14h.01M7.5 17.5h.01M12 17.5h.01M16.5 17.5h.01"/>',
     message: '<path d="M21 14.5a2 2 0 0 1-2 2H8l-4.5 4V5.5a2 2 0 0 1 2-2H19a2 2 0 0 1 2 2z"/>',
     alert: '<circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
   };
@@ -103,16 +104,10 @@
 
   // Bump this together with the ?v= numbers in index.html on every release.
   // The dashboard notices a new number on the website and reloads itself.
-  const APP_VERSION = '1.5';
+  const APP_VERSION = '1.6';
 
   const LANG = navigator.language || 'en-US';
   const LOCALE_12H = /[ap]\.?\s?m\.?/i.test(new Date(2020, 0, 1, 13).toLocaleTimeString(LANG));
-
-  const DEFAULT_AI =
-    'Claude | https://claude.ai/new?q=%s\n' +
-    'ChatGPT | https://chatgpt.com/?q=%s\n' +
-    'Gemini | https://gemini.google.com/app\n' +
-    'Perplexity | https://www.perplexity.ai/search?q=%s';
 
   const DEFAULTS = {
     apiUrl: '',
@@ -134,7 +129,8 @@
     msgTitle: 'Messages',
     msgNames: '',      // e.g. "Sam, Alex": the "For" buttons and coloured name tags on messages
     messageListId: '', // '' = the Google Tasks list called "Messages"; or the list ID picked in Settings
-    aiLinks: DEFAULT_AI,
+    aiName: 'Gemini',                       // the Ask button opens this one assistant
+    aiUrl: 'https://gemini.google.com/app',
   };
 
   let S = Object.assign({}, DEFAULTS, load('hd.settings', {}));
@@ -326,6 +322,22 @@
       loadAll() {
         const st = state();
         return { calendar: { events: events().filter(shown) }, tasks: taskPayload(st), groceries: st.groceries.slice(), messages: st.messages.slice(), lunches: Object.assign({}, st.lunches), errors: {} };
+      },
+      // Sample events for the month view: the sample week, plus a few things that repeat.
+      rangeEvents(start, end) {
+        const t0 = today0();
+        const out = events();
+        for (let d = startOfDay(start); d < end; d = addDays(d, 1)) {
+          const off = Math.round((d - t0) / DAY), dow = d.getDay(), id = 'r' + off;
+          if (off >= 0 && off < 7) continue; // the sample week already covers these days
+          if (dow === 2 || dow === 4) out.push(timed(id + 'a', off, 18, 0, 90, 'Soccer practice', 'kid', 'Community field'));
+          if (dow === 1) out.push(timed(id + 'b', off, 16, 30, 45, 'Piano lesson', 'kid'));
+          if (dow === 3) out.push(allDay(id + 'c', off, 1, 'Garbage & recycling', 'home'));
+          if (dow >= 1 && dow <= 5 && d.getDate() % 9 === 0) out.push(timed(id + 'd', off, 10, 0, 60, 'Team planning', 'work'));
+          if (d.getDate() === 15) out.push(allDay(id + 'e', off, 1, 'Pizza day', 'school'));
+          if (d.getDate() === 21) out.push(timed(id + 'f', off, 19, 0, 120, 'Book club', 'family'));
+        }
+        return out.filter(shown);
       },
       choices() {
         return {
@@ -729,9 +741,13 @@
     box.style.display = '';
     tiles.forEach((t) => { t.style.display = ''; });
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 17;
-    const n = Math.min(tiles.length, Math.floor((box.clientWidth + .2 * rem) / (3.6 * rem)));
-    if (n < 1) { box.style.display = 'none'; return; }
-    tiles.forEach((t, i) => { t.style.display = i < n ? '' : 'none'; });
+    let n = Math.min(tiles.length, Math.floor((box.clientWidth + .2 * rem) / (3.4 * rem)));
+    const show = () => tiles.forEach((t, i) => { t.style.display = i < n ? '' : 'none'; });
+    // Then drop days until every shown day's high/low fits without being cut off.
+    const cramped = () => tiles.slice(0, n).some((t) => { const hl = $('.wx-hl', t); return hl && hl.scrollWidth > t.clientWidth + 1; });
+    show();
+    while (n > 0 && cramped()) { n--; show(); }
+    if (n < 1) box.style.display = 'none';
   }
 
   /* ──────────────────────────── calendar ──────────────────────────── */
@@ -815,6 +831,118 @@
         '<div class="ev-title">' + (live ? '<span class="now-tag">Now</span>' : '') + esc(ev.title) + '</div>' +
         (sub.length ? '<div class="ev-sub">' + esc(sub.join(' · ')) + '</div>' : '') +
       '</div></div>';
+  }
+
+  /* ──────────────────────────── month view ──────────────────────────── */
+
+  const monthCache = {}; // 'YYYY-M' → { at, events }
+
+  function fetchRangeEvents(start, end) {
+    if (isDemo()) return Promise.resolve(Demo.rangeEvents(start, end));
+    const params = Object.assign({ from: start.toISOString(), to: end.toISOString() }, choiceParams());
+    return api('events', params)
+      .catch((err) => { if (/Unknown action/.test(err.message)) return api('all', params); throw err; }) // older Apps Script
+      .then((res) => (res.calendar && res.calendar.events) || []);
+  }
+
+  // Events on one day, all-day first, then by start time.
+  function eventsOn(events, day) {
+    const ds = startOfDay(day), de = addDays(ds, 1), items = [];
+    events.forEach((ev) => { const r = evRange(ev); if (r.s < de && r.e > ds) items.push({ ev: ev, r: r, cont: r.s < ds }); });
+    return items.sort((a, b) =>
+      (b.ev.allDay - a.ev.allDay) || ((a.cont ? 0 : 1) - (b.cont ? 0 : 1)) || (a.r.s - b.r.s) || String(a.ev.title).localeCompare(b.ev.title));
+  }
+
+  function openMonthView() {
+    const today = startOfDay(new Date());
+    let month = new Date(today.getFullYear(), today.getMonth(), 1);
+    let selected = today;
+    let events = null, error = '';
+    const m = openModal(
+      '<div class="modal-head mv-head">' +
+        '<button class="icon-btn" type="button" data-mv="prev" aria-label="Previous month">' + icon('left') + '</button>' +
+        '<h2 id="mvTitle"></h2>' +
+        '<button class="icon-btn" type="button" data-mv="next" aria-label="Next month">' + icon('right') + '</button>' +
+        '<button class="btn small" type="button" data-mv="today">Today</button>' +
+        '<span class="grow"></span>' +
+        '<button class="icon-btn" type="button" data-close aria-label="Close">' + icon('close') + '</button>' +
+      '</div>' +
+      '<div class="mv-wrap">' +
+        '<div class="mv-cal"><div class="mv-dow">' + DOW.map((d) => '<span>' + d + '</span>').join('') + '</div><div class="mv-grid" id="mvGrid"></div></div>' +
+        '<div class="mv-day" id="mvDay"></div>' +
+      '</div>',
+      { cls: 'modal-month' });
+
+    const monthKey = (d) => d.getFullYear() + '-' + d.getMonth();
+    function range() { // whole weeks, Sunday to Saturday
+      const start = addDays(month, -month.getDay());
+      const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+      const weeks = Math.ceil((month.getDay() + days) / 7);
+      return { start: start, end: addDays(start, weeks * 7), weeks: weeks };
+    }
+    function load() {
+      const k = monthKey(month), cached = monthCache[k];
+      if (cached && Date.now() - cached.at < 5 * 60e3) { events = cached.events; error = ''; render(); return; }
+      events = null; error = '';
+      render();
+      const r = range();
+      fetchRangeEvents(r.start, r.end)
+        .then((ev) => { monthCache[k] = { at: Date.now(), events: ev }; if (monthKey(month) === k) { events = ev; render(); } })
+        .catch((err) => { if (monthKey(month) === k) { error = err.message; render(); } });
+    }
+    function render() {
+      $('#mvTitle', m).textContent = MON_LONG[month.getMonth()] + ' ' + month.getFullYear();
+      const r = range(), now = new Date(), todayKey = ymd(now), selKey = ymd(selected);
+      let html = '';
+      for (let i = 0; i < r.weeks * 7; i++) {
+        const d = addDays(r.start, i), k = ymd(d);
+        const items = events ? eventsOn(events, d) : [];
+        html += '<button type="button" class="mv-cell' + (d.getMonth() !== month.getMonth() ? ' out' : '') +
+            (k === todayKey ? ' today' : '') + (k === selKey ? ' sel' : '') + '" data-date="' + k + '" aria-label="' +
+            DOW_LONG[d.getDay()] + ' ' + MON_LONG[d.getMonth()] + ' ' + d.getDate() + (items.length ? ', ' + items.length + ' events' : '') + '">' +
+          '<span class="mv-num">' + d.getDate() + '</span>' +
+          '<span class="mv-evs">' + items.slice(0, 3).map((it) =>
+            '<span class="mv-ev' + (it.ev.allDay ? ' all' : '') + '" style="--c:' + safeColor(it.ev.color) + '">' + esc(it.ev.title) + '</span>').join('') +
+            (items.length > 3 ? '<span class="mv-more">+' + (items.length - 3) + ' more</span>' : '') + '</span>' +
+          '<span class="mv-dots">' + items.slice(0, 4).map((it) => '<i style="background:' + safeColor(it.ev.color) + '"></i>').join('') + '</span>' +
+        '</button>';
+      }
+      const grid = $('#mvGrid', m);
+      grid.innerHTML = html;
+      grid.className = 'mv-grid' + (events || error ? '' : ' loading');
+
+      // the selected day, in full
+      const diff = Math.round((startOfDay(selected) - startOfDay(now)) / DAY);
+      const rel = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : DOW_LONG[selected.getDay()];
+      const abs = (Math.abs(diff) <= 1 ? DOW_LONG[selected.getDay()] + ', ' : '') + MON_LONG[selected.getMonth()] + ' ' + selected.getDate();
+      let day = '<div class="day-head"><span class="rel">' + rel + '</span><span class="abs">' + abs + '</span></div>';
+      if (error) day += cardError(error);
+      else if (!events) day += '<div class="empty">Loading…</div>';
+      else {
+        const items = eventsOn(events, selected);
+        day += items.length ? items.map((it) => eventHTML(it, selected, now)).join('') : '<div class="ev-empty">Nothing scheduled</div>';
+      }
+      $('#mvDay', m).innerHTML = day;
+    }
+    m.addEventListener('click', (e) => {
+      const nav = e.target.closest('[data-mv]');
+      if (nav) {
+        const a = nav.getAttribute('data-mv');
+        if (a === 'today') month = new Date(today.getFullYear(), today.getMonth(), 1);
+        else month = new Date(month.getFullYear(), month.getMonth() + (a === 'next' ? 1 : -1), 1);
+        selected = monthKey(month) === monthKey(today) ? today : month;
+        load();
+        return;
+      }
+      const cell = e.target.closest('[data-date]');
+      if (cell) {
+        selected = parseYmd(cell.getAttribute('data-date'));
+        render();
+        const panel = $('#mvDay', m); // under the grid on narrow screens: bring it into view
+        if (panel.offsetTop > m.scrollTop + m.clientHeight - 80) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+    load();
   }
 
   const cardError = (msg) => '<div class="card-error">' + icon('alert') + '<span>' + esc(msg) + '</span></div>';
@@ -1326,51 +1454,13 @@
     input.focus();
   }
 
-  /* ──────────────────────────── Ask AI ──────────────────────────── */
+  /* ──────────────────────────── Ask AI (Gemini) ──────────────────────────── */
 
-  function aiLinks() {
-    return String(S.aiLinks || '').split('\n').map((line) => {
-      const i = line.indexOf('|');
-      if (i < 0) return null;
-      const name = line.slice(0, i).trim(), url = line.slice(i + 1).trim();
-      return name && /^https?:\/\//i.test(url) ? { name: name, url: url } : null;
-    }).filter(Boolean);
-  }
-  function aiUrl(tpl, q) {
-    if (tpl.indexOf('%s') < 0) return tpl;
-    if (q) return tpl.replace('%s', encodeURIComponent(q));
-    return tpl.replace(/[?&][^?&=#]+=%s/, '').replace('%s', '');
-  }
-  const AI_COLORS = { claude: '#d97757', chatgpt: '#10a37f', gemini: '#4f7cff', perplexity: '#1f8a95', copilot: '#2a6fdb', grok: '#3b3f47', meta: '#0866ff' };
-  const PALETTE = ['#6c7bff', '#e0743f', '#2fa37a', '#c056c9', '#d9a52b', '#3a9bd9'];
-  function aiColor(name) {
-    const k = name.toLowerCase().replace(/[^a-z]/g, '');
-    if (AI_COLORS[k]) return AI_COLORS[k];
-    let h = 0;
-    for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) >>> 0;
-    return PALETTE[h % PALETTE.length];
-  }
-  const hostOf = (u) => { const m = /^https?:\/\/(?:www\.)?([^/?#]+)/i.exec(u); return m ? m[1] : u; };
-
-  function openAskAI() {
-    const links = aiLinks();
-    const m = openModal(
-      '<div class="modal-head"><h2>Ask AI</h2><button class="icon-btn" type="button" data-close aria-label="Close">' + icon('close') + '</button></div>' +
-      '<form class="ask-row" data-ask><input type="text" id="askQ" placeholder="Type or say a question (optional)" autocomplete="off">' +
-      '<button type="button" class="round-btn mic" id="askMic" aria-label="Speak your question">' + icon('mic') + '</button></form>' +
-      '<div class="ai-grid">' + links.map((l, i) =>
-        '<button type="button" class="ai-tile" data-ai="' + i + '">' +
-          '<span class="ai-mono" style="background:' + aiColor(l.name) + '">' + esc(l.name.charAt(0).toUpperCase()) + '</span>' +
-          '<span class="ai-name">' + esc(l.name) + '</span><span class="ai-host">' + esc(hostOf(l.url)) + '</span></button>').join('') +
-      '</div>' +
-      '<p class="hint">Opens the assistant in a new window. Where supported, your question is filled in for you. Change this list in Settings.</p>',
-      { cls: 'modal-ai' });
-    const q = $('#askQ', m);
-    const go = (i) => { window.open(aiUrl(links[i].url, q.value.trim()), '_blank'); closeModal(); };
-    $('#askMic', m).addEventListener('click', () => dictate(q, $('#askMic', m), () => {}));
-    $('[data-ask]', m).addEventListener('submit', (e) => { e.preventDefault(); if (links.length) go(0); });
-    m.addEventListener('click', (e) => { const t = e.target.closest('[data-ai]'); if (t) go(+t.getAttribute('data-ai')); });
-  }
+  // The Ask button opens one assistant directly: Gemini, unless changed in Settings.
+  const aiName = () => (S.aiName || '').trim() || 'Gemini';
+  const aiTarget = () => (/^https?:\/\//i.test((S.aiUrl || '').trim()) ? S.aiUrl.trim() : DEFAULTS.aiUrl);
+  function renderAiButton() { setHTML($('#aiLabel'), esc('Ask ' + aiName())); }
+  function openAssistant() { window.open(aiTarget(), '_blank'); }
 
   /* ──────────────────────────── modal ──────────────────────────── */
 
@@ -1483,9 +1573,12 @@
         </fieldset>
 
         <fieldset>
-          <legend>Ask AI buttons</legend>
-          <label class="field"><span>One per line: Name | URL — put %s where the question should go</span>
-            <textarea id="sAi" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false">${esc(S.aiLinks)}</textarea></label>
+          <legend>Ask button</legend>
+          <div class="grid2">
+            <label class="field"><span>Assistant</span><input id="sAiName" type="text" value="${esc(aiName())}" placeholder="Gemini"></label>
+            <label class="field"><span>Web address</span><input id="sAiUrl" type="url" value="${esc(aiTarget())}" placeholder="https://gemini.google.com/app" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+          </div>
+          <p class="hint">The button opens this assistant straight away. If the Gemini app is installed, the iPad may open it instead of the website.</p>
         </fieldset>
 
         <fieldset>
@@ -1612,7 +1705,8 @@
         nightMode: $('#sNight', m).checked,
         nightStart: val('sNightStart') || '22:00',
         nightEnd: val('sNightEnd') || '06:00',
-        aiLinks: $('#sAi', m).value.trim() || DEFAULT_AI,
+        aiName: val('sAiName') || 'Gemini',
+        aiUrl: /^https?:\/\//i.test(val('sAiUrl')) ? val('sAiUrl') : DEFAULTS.aiUrl,
       });
     }
 
@@ -1774,6 +1868,7 @@
     renderGroceries();
     renderLunch();
     renderMessages();
+    renderAiButton();
   }
 
   const bootAt = Date.now();
@@ -1805,7 +1900,8 @@
   }
 
   function wire() {
-    $('#aiBtn').addEventListener('click', openAskAI);
+    $('#aiBtn').addEventListener('click', openAssistant);
+    $('#calMonth').addEventListener('click', openMonthView);
     $('#settingsBtn').addEventListener('click', () => openSettings());
     $('#status').addEventListener('click', () => {
       if (isDemo()) { openSettings(); return; }
